@@ -57,6 +57,19 @@ export default {
           border: "hsl(var(--sidebar-border))",
           ring: "hsl(var(--sidebar-ring))",
         },
+        nexus: {
+          darkest: "hsl(var(--nexus-bg-darkest))",
+          darker: "hsl(var(--nexus-bg-darker))",
+          dark: "hsl(var(--nexus-bg-dark))",
+          light: "hsl(var(--nexus-bg-light))",
+          hover: "hsl(var(--nexus-bg-hover))",
+          accent: "hsl(var(--nexus-accent))",
+          "accent-glow": "hsl(var(--nexus-accent-glow))",
+          green: "hsl(var(--nexus-green))",
+          yellow: "hsl(var(--nexus-yellow))",
+          red: "hsl(var(--nexus-red))",
+          neon: "hsl(var(--nexus-neon))",
+        },
       },
       borderRadius: {
         lg: "var(--radius)",
@@ -65,25 +78,32 @@ export default {
       },
       keyframes: {
         "accordion-down": {
-          from: {
-            height: "0",
-          },
-          to: {
-            height: "var(--radix-accordion-content-height)",
-          },
+          from: { height: "0" },
+          to: { height: "var(--radix-accordion-content-height)" },
         },
         "accordion-up": {
-          from: {
-            height: "var(--radix-accordion-content-height)",
-          },
-          to: {
-            height: "0",
-          },
+          from: { height: "var(--radix-accordion-content-height)" },
+          to: { height: "0" },
+        },
+        "nexus-pulse": {
+          "0%, 100%": { opacity: "1" },
+          "50%": { opacity: "0.5" },
+        },
+        "nexus-float": {
+          "0%, 100%": { transform: "translateY(0)" },
+          "50%": { transform: "translateY(-6px)" },
+        },
+        "nexus-slide-up": {
+          from: { opacity: "0", transform: "translateY(12px)" },
+          to: { opacity: "1", transform: "translateY(0)" },
         },
       },
       animation: {
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up": "accordion-up 0.2s ease-out",
+        "nexus-pulse": "nexus-pulse 2s ease-in-out infinite",
+        "nexus-float": "nexus-float 3s ease-in-out infinite",
+        "nexus-slide-up": "nexus-slide-up 0.3s ease-out",
       },
     },
   },

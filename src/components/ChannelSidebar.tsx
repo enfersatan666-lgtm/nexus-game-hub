@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Hash, Volume2, Megaphone, ChevronDown, Plus, Settings, Search, Mic, Headphones, X } from 'lucide-react';
 import { useApp } from '@/contexts/AppContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { users, getInitials, getAvatarColor } from '@/data/mockData';
 import type { Channel } from '@/data/mockData';
 
@@ -11,7 +12,8 @@ const ChannelIcon: React.FC<{ type: Channel['type']; className?: string }> = ({ 
 };
 
 const ChannelSidebar: React.FC = () => {
-  const { activeChannelId, setActiveChannel, getActiveServer, user } = useApp();
+  const { activeChannelId, setActiveChannel, getActiveServer } = useApp();
+  const { user: authUser, logout } = useAuth();
   const server = getActiveServer();
   const [textOpen, setTextOpen] = useState(true);
   const [voiceOpen, setVoiceOpen] = useState(true);
@@ -89,14 +91,14 @@ const ChannelSidebar: React.FC = () => {
       {/* User panel */}
       <div className="h-[52px] bg-nexus-darkest/80 px-2 flex items-center gap-2 border-t border-border/30">
         <div className="relative">
-          <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-primary-foreground" style={{ background: getAvatarColor(user.id) }}>
-            {getInitials(user.username)}
+          <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-primary-foreground" style={{ background: getAvatarColor(authUser?.id ?? '0') }}>
+            {getInitials(authUser?.username ?? 'U')}
           </div>
           <div className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-nexus-darkest bg-nexus-green" />
         </div>
         <div className="flex-1 min-w-0">
-          <p className="text-xs font-semibold text-foreground truncate">{user.username}</p>
-          <p className="text-[10px] text-muted-foreground">#{user.discriminator}</p>
+          <p className="text-xs font-semibold text-foreground truncate">{authUser?.username ?? 'User'}</p>
+          <p className="text-[10px] text-muted-foreground truncate">{authUser?.email ?? ''}</p>
         </div>
         <div className="flex items-center gap-1">
           <button className="p-1 text-muted-foreground hover:text-foreground transition-colors"><Mic className="w-4 h-4" /></button>

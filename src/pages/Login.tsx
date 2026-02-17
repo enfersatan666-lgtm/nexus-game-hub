@@ -3,25 +3,33 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Mail, Lock, Eye, EyeOff } from 'lucide-react';
 import { motion } from 'framer-motion';
 import NexusLogo from '@/components/NexusLogo';
-import { useApp } from '@/contexts/AppContext';
+import { useAuth } from '@/contexts/AuthContext';
 
 const Login: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(false);
-  const { login } = useApp();
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const { login } = useAuth();
   const navigate = useNavigate();
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    login();
-    navigate('/channels');
+    setError('');
+    setLoading(true);
+    const result = await login(email, password);
+    setLoading(false);
+    if (result.error) {
+      setError(result.error);
+    } else {
+      navigate('/channels');
+    }
   };
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-nexus-darkest relative overflow-hidden">
-      {/* Animated background */}
       <div className="absolute inset-0">
         <div className="absolute top-1/4 left-1/4 w-96 h-96 rounded-full bg-primary/5 blur-3xl animate-nexus-float" />
         <div className="absolute bottom-1/4 right-1/4 w-80 h-80 rounded-full bg-nexus-neon/5 blur-3xl animate-nexus-float" style={{ animationDelay: '1.5s' }} />
@@ -39,6 +47,12 @@ const Login: React.FC = () => {
             <h1 className="text-2xl font-bold text-foreground">Welcome back to NEXUS</h1>
             <p className="text-muted-foreground text-sm mt-1">Connect with your gaming squad</p>
           </div>
+
+          {error && (
+            <div className="mb-4 p-3 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive text-sm">
+              {error}
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
@@ -82,8 +96,8 @@ const Login: React.FC = () => {
               <Link to="/forgot-password" className="text-xs text-primary hover:underline">Forgot password?</Link>
             </div>
 
-            <button type="submit" className="w-full nexus-gradient text-primary-foreground font-semibold py-2.5 rounded-lg hover:opacity-90 active:scale-[0.98] transition-all nexus-glow-sm">
-              Login
+            <button type="submit" disabled={loading} className="w-full nexus-gradient text-primary-foreground font-semibold py-2.5 rounded-lg hover:opacity-90 active:scale-[0.98] transition-all nexus-glow-sm disabled:opacity-50">
+              {loading ? 'Logging in...' : 'Login'}
             </button>
           </form>
 

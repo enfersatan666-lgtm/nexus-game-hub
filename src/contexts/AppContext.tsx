@@ -1,14 +1,10 @@
 import React, { createContext, useContext, useState, useCallback } from 'react';
-import { servers, currentUser, type User, type Server } from '@/data/mockData';
+import { servers, type Server } from '@/data/mockData';
 
 interface AppState {
-  isAuthenticated: boolean;
-  user: User;
   activeServerId: string;
   activeChannelId: string;
   showMembersSidebar: boolean;
-  login: () => void;
-  logout: () => void;
   setActiveServer: (id: string) => void;
   setActiveChannel: (id: string) => void;
   toggleMembersSidebar: () => void;
@@ -18,13 +14,10 @@ interface AppState {
 const AppContext = createContext<AppState | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [activeServerId, setActiveServerId] = useState('s1');
   const [activeChannelId, setActiveChannelId] = useState('c1');
   const [showMembersSidebar, setShowMembersSidebar] = useState(true);
 
-  const login = useCallback(() => setIsAuthenticated(true), []);
-  const logout = useCallback(() => setIsAuthenticated(false), []);
   const setActiveServer = useCallback((id: string) => {
     setActiveServerId(id);
     const server = servers.find(s => s.id === id);
@@ -37,8 +30,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   return (
     <AppContext.Provider value={{
-      isAuthenticated, user: currentUser, activeServerId, activeChannelId,
-      showMembersSidebar, login, logout,
+      activeServerId, activeChannelId,
+      showMembersSidebar,
       setActiveServer, setActiveChannel: setActiveChannelId,
       toggleMembersSidebar: () => setShowMembersSidebar(p => !p),
       getActiveServer,

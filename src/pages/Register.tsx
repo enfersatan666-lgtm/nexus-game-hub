@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Mail, Lock, Eye, EyeOff, User, Check, X } from 'lucide-react';
 import { motion } from 'framer-motion';
 import NexusLogo from '@/components/NexusLogo';
-import { useApp } from '@/contexts/AppContext';
+import { useAuth } from '@/contexts/AuthContext';
 
 const getStrength = (p: string) => {
   let s = 0;
@@ -24,15 +24,24 @@ const Register: React.FC = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [agreed, setAgreed] = useState(false);
-  const { login } = useApp();
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const { register } = useAuth();
   const navigate = useNavigate();
   const strength = getStrength(password);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (password !== confirmPassword || !agreed) return;
-    login();
-    navigate('/channels');
+    setError('');
+    setLoading(true);
+    const result = await register(email, password, username);
+    setLoading(false);
+    if (result.error) {
+      setError(result.error);
+    } else {
+      navigate('/channels');
+    }
   };
 
   return (
@@ -54,6 +63,12 @@ const Register: React.FC = () => {
             <h1 className="text-2xl font-bold text-foreground">Join NEXUS</h1>
             <p className="text-muted-foreground text-sm mt-1">Your gaming journey starts here</p>
           </div>
+
+          {error && (
+            <div className="mb-4 p-3 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive text-sm">
+              {error}
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-3">
             <div>
@@ -114,8 +129,8 @@ const Register: React.FC = () => {
               <span className="text-xs text-muted-foreground">I agree to the Nexus <span className="text-primary cursor-pointer hover:underline">Terms of Service</span> and <span className="text-primary cursor-pointer hover:underline">Privacy Policy</span></span>
             </label>
 
-            <button type="submit" disabled={!agreed || password !== confirmPassword} className="w-full nexus-gradient text-primary-foreground font-semibold py-2.5 rounded-lg hover:opacity-90 active:scale-[0.98] transition-all nexus-glow-sm disabled:opacity-50 disabled:cursor-not-allowed">
-              Create Account
+            <button type="submit" disabled={!agreed || password !== confirmPassword || loading} className="w-full nexus-gradient text-primary-foreground font-semibold py-2.5 rounded-lg hover:opacity-90 active:scale-[0.98] transition-all nexus-glow-sm disabled:opacity-50 disabled:cursor-not-allowed">
+              {loading ? 'Creating Account...' : 'Create Account'}
             </button>
           </form>
 

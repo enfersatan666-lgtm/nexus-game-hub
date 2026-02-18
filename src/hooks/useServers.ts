@@ -33,22 +33,41 @@ export function useServers() {
   }, [user]);
 
   const createServer = useCallback(async (name: string, iconUrl?: string) => {
-    if (!user) return null;
+    if (!user) {
+      toast.error('You must be logged in to create a server');
+      return null;
+    }
+
+    // Always get a fresh user to make sure we have the correct ID
+    const { data: { user: freshUser }, error: authError } = await supabase.auth.getUser();
+    if (authError || !freshUser) {
+      console.error('Auth error:', authError);
+      toast.error('Authentication error. Please log in again.');
+      return null;
+    }
+
+    const ownerId = freshUser.id;
+    console.log('[createServer] Authenticated user:', freshUser.email, '| ID:', ownerId);
+    console.log('[createServer] Inserting server:', { name, owner_id: ownerId });
+
     try {
       // 1. Create server
       const { data: server, error: serverError } = await supabase
         .from('servers')
-        .insert({ name, icon_url: iconUrl ?? null, owner_id: user.id })
+        .insert({ name, icon_url: iconUrl ?? null, owner_id: ownerId })
         .select()
         .single();
 
+      console.log('[createServer] Server insert result:', { server, serverError });
       if (serverError) throw serverError;
 
       // 2. Add owner to server_members
+      console.log('[createServer] Adding owner as member:', { server_id: server.id, user_id: ownerId });
       const { error: memberError } = await supabase
         .from('server_members')
-        .insert({ server_id: server.id, user_id: user.id, role: 'owner' });
+        .insert({ server_id: server.id, user_id: ownerId, role: 'owner' });
 
+      console.log('[createServer] Member insert result:', { memberError });
       if (memberError) throw memberError;
 
       // 3. Create default channels
@@ -57,16 +76,20 @@ export function useServers() {
         { server_id: server.id, name: 'announcements', type: 'text', position: 1 },
         { server_id: server.id, name: 'General Voice', type: 'voice', position: 2 },
       ];
+      console.log('[createServer] Creating default channels:', defaultChannels);
       const { error: channelError } = await supabase
         .from('channels')
         .insert(defaultChannels);
 
+      console.log('[createServer] Channel insert result:', { channelError });
       if (channelError) throw channelError;
 
       setServers(prev => [...prev, server]);
+      console.log('[createServer] ✅ Server created successfully:', server);
       return server;
     } catch (err: any) {
-      toast.error('Failed to create server: ' + err.message);
+      console.error('[createServer] ❌ Full error object:', err);
+      toast.error('Failed to create server: ' + (err.message ?? JSON.stringify(err)));
       return null;
     }
   }, [user]);

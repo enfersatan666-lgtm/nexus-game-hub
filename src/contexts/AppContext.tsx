@@ -1,40 +1,66 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
-import { servers, type Server } from '@/data/mockData';
+import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/contexts/AuthContext';
+import type { Profile } from '@/types/database';
 
 interface AppState {
+  selectedServerId: string | null;
+  selectedChannelId: string | null;
+  showMembersSidebar: boolean;
+  currentUserProfile: Profile | null;
+  setSelectedServer: (id: string | null) => void;
+  setSelectedChannel: (id: string | null) => void;
+  toggleMembersSidebar: () => void;
+  // Legacy compat
   activeServerId: string;
   activeChannelId: string;
-  showMembersSidebar: boolean;
-  setActiveServer: (id: string) => void;
-  setActiveChannel: (id: string) => void;
-  toggleMembersSidebar: () => void;
-  getActiveServer: () => Server | undefined;
+  getActiveServer: () => undefined;
 }
 
 const AppContext = createContext<AppState | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [activeServerId, setActiveServerId] = useState('s1');
-  const [activeChannelId, setActiveChannelId] = useState('c1');
+  const { user } = useAuth();
+  const [selectedServerId, setSelectedServerIdState] = useState<string | null>(null);
+  const [selectedChannelId, setSelectedChannelIdState] = useState<string | null>(null);
   const [showMembersSidebar, setShowMembersSidebar] = useState(true);
+  const [currentUserProfile, setCurrentUserProfile] = useState<Profile | null>(null);
 
-  const setActiveServer = useCallback((id: string) => {
-    setActiveServerId(id);
-    const server = servers.find(s => s.id === id);
-    if (server?.channels.length) {
-      const firstText = server.channels.find(c => c.type === 'text');
-      if (firstText) setActiveChannelId(firstText.id);
-    }
+  // Fetch user profile when user logs in
+  useEffect(() => {
+    if (!user) { setCurrentUserProfile(null); return; }
+    supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', user.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data) setCurrentUserProfile(data as Profile);
+      });
+  }, [user]);
+
+  const setSelectedServer = useCallback((id: string | null) => {
+    setSelectedServerIdState(id);
+    setSelectedChannelIdState(null); // reset channel on server change
   }, []);
-  const getActiveServer = useCallback(() => servers.find(s => s.id === activeServerId), [activeServerId]);
+
+  const setSelectedChannel = useCallback((id: string | null) => {
+    setSelectedChannelIdState(id);
+  }, []);
 
   return (
     <AppContext.Provider value={{
-      activeServerId, activeChannelId,
+      selectedServerId,
+      selectedChannelId,
       showMembersSidebar,
-      setActiveServer, setActiveChannel: setActiveChannelId,
+      currentUserProfile,
+      setSelectedServer,
+      setSelectedChannel,
       toggleMembersSidebar: () => setShowMembersSidebar(p => !p),
-      getActiveServer,
+      // Legacy compat
+      activeServerId: selectedServerId ?? '',
+      activeChannelId: selectedChannelId ?? '',
+      getActiveServer: () => undefined,
     }}>
       {children}
     </AppContext.Provider>

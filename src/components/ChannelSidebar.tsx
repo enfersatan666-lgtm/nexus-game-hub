@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Hash, Volume2, Megaphone, ChevronDown, Plus, Settings, Search, Mic, Headphones } from 'lucide-react';
+import { Hash, Volume2, Megaphone, ChevronDown, Plus, Settings, Search, Mic, Headphones, PhoneOff, Users } from 'lucide-react';
 import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useChannels } from '@/hooks/useChannels';
+import { useVoicePresenceCounts, joinVoiceChannel, leaveVoiceChannel } from '@/hooks/useVoicePresence';
 import { getInitials, getAvatarColor } from '@/data/mockData';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { ChannelRow } from '@/types/database';
@@ -14,9 +15,10 @@ const ChannelIcon: React.FC<{ type: ChannelRow['type']; className?: string }> = 
 };
 
 const ChannelSidebar: React.FC = () => {
-  const { selectedServerId, selectedChannelId, setSelectedChannel, currentUserProfile, toggleMembersSidebar } = useApp();
+  const { selectedServerId, selectedChannelId, setSelectedChannel, currentUserProfile, toggleMembersSidebar, activeVoiceChannelId, setActiveVoiceChannel } = useApp();
   const { user: authUser, logout } = useAuth();
   const { channels, loading, createChannel } = useChannels(selectedServerId);
+  const { counts: voiceCounts } = useVoicePresenceCounts(selectedServerId);
   const [textOpen, setTextOpen] = useState(true);
   const [voiceOpen, setVoiceOpen] = useState(true);
   const [serverName, setServerName] = useState('');
@@ -45,6 +47,19 @@ const ChannelSidebar: React.FC = () => {
     idle: 'bg-nexus-yellow',
     dnd: 'bg-nexus-red',
     offline: 'bg-muted-foreground',
+  };
+
+  const handleJoinVoice = async (ch: ChannelRow) => {
+    if (!authUser) return;
+    if (activeVoiceChannelId === ch.id) {
+      // Leave if already in this channel
+      await leaveVoiceChannel(authUser.id);
+      setActiveVoiceChannel(null);
+    } else {
+      await joinVoiceChannel(ch.id, authUser.id, displayName, currentUserProfile?.avatar_url ?? null);
+      setActiveVoiceChannel(ch.id);
+      setSelectedChannel(ch.id);
+    }
   };
 
   return (
@@ -121,28 +136,60 @@ const ChannelSidebar: React.FC = () => {
                   <Plus className="w-3.5 h-3.5" />
                 </button>
               </button>
-              {voiceOpen && voiceChannels.map(ch => (
-                <button
-                  key={ch.id}
-                  className="group w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-sm text-muted-foreground hover:bg-nexus-light/30 hover:text-secondary-foreground transition-colors"
-                >
-                  <ChannelIcon type={ch.type} className="w-4 h-4 flex-shrink-0" />
-                  <span className="truncate">{ch.name}</span>
-                </button>
-              ))}
+              {voiceOpen && voiceChannels.map(ch => {
+                const isActive = activeVoiceChannelId === ch.id;
+                const count = voiceCounts[ch.id] ?? 0;
+                return (
+                  <button
+                    key={ch.id}
+                    onClick={() => handleJoinVoice(ch)}
+                    className={`group w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-sm transition-colors ${isActive ? 'bg-nexus-green/20 text-nexus-green' : 'text-muted-foreground hover:bg-nexus-light/30 hover:text-secondary-foreground'}`}
+                  >
+                    <ChannelIcon type={ch.type} className="w-4 h-4 flex-shrink-0" />
+                    <span className="truncate flex-1 text-left">{ch.name}</span>
+                    {isActive && <div className="w-2 h-2 rounded-full bg-nexus-green animate-pulse flex-shrink-0" />}
+                    {count > 0 && (
+                      <span className="flex items-center gap-0.5 text-[10px] text-muted-foreground">
+                        <Users className="w-3 h-3" />{count}
+                      </span>
+                    )}
+                    <span className={`text-[10px] opacity-0 group-hover:opacity-100 transition-opacity ${isActive ? 'text-nexus-red' : 'text-nexus-green'}`}>
+                      {isActive ? 'Leave' : 'Join'}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </>
         )}
       </div>
 
+      {/* Voice connected banner */}
+      {activeVoiceChannelId && (
+        <div className="mx-2 mb-1 px-2 py-1.5 bg-nexus-green/10 border border-nexus-green/30 rounded-md flex items-center gap-2">
+          <div className="w-2 h-2 rounded-full bg-nexus-green animate-pulse flex-shrink-0" />
+          <span className="text-[11px] text-nexus-green truncate flex-1">Voice Connected</span>
+          <button
+            onClick={async () => {
+              if (authUser) await leaveVoiceChannel(authUser.id);
+              setActiveVoiceChannel(null);
+            }}
+            className="text-nexus-red hover:text-destructive transition-colors flex-shrink-0"
+            title="Disconnect"
+          >
+            <PhoneOff className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* User panel */}
       <div className="h-[52px] bg-nexus-darkest/80 px-2 flex items-center gap-2 border-t border-border/30">
         <div className="relative">
           {currentUserProfile?.avatar_url ? (
-            <img src={currentUserProfile.avatar_url} alt={displayName} className="w-8 h-8 rounded-full object-cover" />
+            <img src={currentUserProfile.avatar_url} alt={displayName} className={`w-8 h-8 rounded-full object-cover ${activeVoiceChannelId ? 'ring-2 ring-nexus-green ring-offset-1 ring-offset-nexus-darkest' : ''}`} />
           ) : (
             <div
-              className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-primary-foreground"
+              className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-primary-foreground ${activeVoiceChannelId ? 'ring-2 ring-nexus-green ring-offset-1 ring-offset-nexus-darkest' : ''}`}
               style={{ background: getAvatarColor(userId) }}
             >
               {getInitials(displayName)}

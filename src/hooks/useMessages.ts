@@ -9,7 +9,8 @@ export function useMessages(channelId: string | null) {
   const [messages, setMessages] = useState<MessageWithProfile[]>([]);
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
-  const subRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  // Track temp IDs we've sent so the realtime INSERT handler can swap them out
+  const pendingTempIds = useRef<Map<string, string>>(new Map()); // realMessageId -> tempId
 
   const fetchMessages = useCallback(async () => {
     if (!channelId) { setMessages([]); return; }
@@ -27,11 +28,11 @@ export function useMessages(channelId: string | null) {
           )
         `)
         .eq('channel_id', channelId)
-        .order('created_at', { ascending: false })
+        .order('created_at', { ascending: true })
         .limit(100);
 
       if (error) throw error;
-      setMessages((data ?? []).reverse() as MessageWithProfile[]);
+      setMessages((data ?? []) as MessageWithProfile[]);
     } catch (err: any) {
       toast.error('Failed to load messages');
     } finally {
@@ -43,7 +44,7 @@ export function useMessages(channelId: string | null) {
     if (!channelId || !user || !content.trim()) return;
     setSending(true);
 
-    // Optimistic update
+    // Optimistic update — show immediately with a temp id
     const tempId = `temp_${Date.now()}`;
     const optimistic: MessageWithProfile = {
       id: tempId,
@@ -69,10 +70,15 @@ export function useMessages(channelId: string | null) {
         .single();
 
       if (error) throw error;
-      // Replace optimistic with real
-      setMessages(prev => prev.map(m => m.id === tempId ? data as MessageWithProfile : m));
+
+      const real = data as MessageWithProfile;
+
+      // Register this real id so the realtime handler knows to skip it
+      pendingTempIds.current.set(real.id, tempId);
+
+      // Replace optimistic with confirmed server message
+      setMessages(prev => prev.map(m => m.id === tempId ? real : m));
     } catch (err: any) {
-      // Remove optimistic on failure
       setMessages(prev => prev.filter(m => m.id !== tempId));
       toast.error('Failed to send message. Please try again.');
     } finally {
@@ -81,50 +87,59 @@ export function useMessages(channelId: string | null) {
   }, [channelId, user]);
 
   const editMessage = useCallback(async (messageId: string, newContent: string) => {
+    // Optimistic local update
+    setMessages(prev => prev.map(m => m.id === messageId ? { ...m, content: newContent, edited: true } : m));
     try {
       const { error } = await supabase
         .from('messages')
         .update({ content: newContent, edited: true })
         .eq('id', messageId);
-
       if (error) throw error;
-      setMessages(prev => prev.map(m => m.id === messageId ? { ...m, content: newContent, edited: true } : m));
     } catch (err: any) {
       toast.error('Failed to edit message');
+      // Revert — refetch
+      fetchMessages();
     }
-  }, []);
+  }, [fetchMessages]);
 
   const deleteMessage = useCallback(async (messageId: string) => {
+    setMessages(prev => prev.filter(m => m.id !== messageId));
     try {
       const { error } = await supabase.from('messages').delete().eq('id', messageId);
       if (error) throw error;
-      setMessages(prev => prev.filter(m => m.id !== messageId));
     } catch (err: any) {
       toast.error('Failed to delete message');
+      fetchMessages();
     }
-  }, []);
+  }, [fetchMessages]);
 
+  // Initial fetch
   useEffect(() => {
     fetchMessages();
   }, [fetchMessages]);
 
-  // Real-time subscription
+  // Real-time subscription — one per channelId
   useEffect(() => {
     if (!channelId) return;
 
-    if (subRef.current) {
-      supabase.removeChannel(subRef.current);
-    }
+    const channelName = `messages_rt_${channelId}`;
 
     const sub = supabase
-      .channel(`messages:${channelId}`)
-      .on('postgres_changes',
+      .channel(channelName)
+      .on(
+        'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'messages', filter: `channel_id=eq.${channelId}` },
         async (payload) => {
-          // Don't add if it came from us (already optimistically added)
-          const newMsg = payload.new as any;
+          const newMsg = payload.new as MessageWithProfile;
 
-          // Fetch profile for incoming message
+          // If this INSERT came from us (we already have the temp + replaced with real),
+          // pendingTempIds will have an entry — remove it and skip adding a duplicate.
+          if (pendingTempIds.current.has(newMsg.id)) {
+            pendingTempIds.current.delete(newMsg.id);
+            return;
+          }
+
+          // Message from another user — fetch their profile and append
           const { data: profile } = await supabase
             .from('profiles')
             .select('username, discriminator, avatar_url, status')
@@ -134,32 +149,42 @@ export function useMessages(channelId: string | null) {
           const withProfile: MessageWithProfile = { ...newMsg, profiles: profile };
 
           setMessages(prev => {
-            // Avoid duplicates (might already be added optimistically by current user)
-            if (prev.find(m => m.id === newMsg.id)) return prev;
-            // Remove temp message if it matches our send
+            // Guard against duplicates
+            if (prev.some(m => m.id === newMsg.id)) return prev;
             return [...prev, withProfile];
           });
         }
       )
-      .on('postgres_changes',
+      .on(
+        'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'messages', filter: `channel_id=eq.${channelId}` },
         (payload) => {
-          setMessages(prev => prev.map(m =>
-            m.id === payload.new.id ? { ...m, ...payload.new } : m
-          ));
+          setMessages(prev =>
+            prev.map(m => m.id === payload.new.id ? { ...m, ...payload.new } : m)
+          );
         }
       )
-      .on('postgres_changes',
+      .on(
+        'postgres_changes',
         { event: 'DELETE', schema: 'public', table: 'messages', filter: `channel_id=eq.${channelId}` },
         (payload) => {
-          setMessages(prev => prev.filter(m => m.id !== payload.old.id));
+          setMessages(prev => prev.filter(m => m.id !== (payload.old as any).id));
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          console.log(`[realtime] subscribed to ${channelName}`);
+        } else if (status === 'CHANNEL_ERROR') {
+          console.error(`[realtime] subscription error on ${channelName}`);
+        }
+      });
 
-    subRef.current = sub;
-    return () => { supabase.removeChannel(sub); };
+    return () => {
+      console.log(`[realtime] unsubscribing from ${channelName}`);
+      supabase.removeChannel(sub);
+    };
   }, [channelId]);
 
   return { messages, loading, sending, sendMessage, editMessage, deleteMessage };
 }
+

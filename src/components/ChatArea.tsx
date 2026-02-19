@@ -5,6 +5,8 @@ import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useMessages } from '@/hooks/useMessages';
 import { useChannels } from '@/hooks/useChannels';
+import { JitsiVoicePanel } from '@/components/JitsiVoicePanel';
+import { leaveVoiceChannel } from '@/hooks/useVoicePresence';
 import { getInitials, getAvatarColor } from '@/data/mockData';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { MessageWithProfile } from '@/types/database';
@@ -323,9 +325,31 @@ const MessageInput: React.FC<{ channelName: string }> = ({ channelName }) => {
 
 // ── Main ChatArea ─────────────────────────────────────────────────────────────
 const ChatArea: React.FC = () => {
-  const { selectedChannelId, selectedServerId, toggleMembersSidebar } = useApp();
+  const { selectedChannelId, selectedServerId, toggleMembersSidebar, activeVoiceChannelId, setActiveVoiceChannel } = useApp();
+  const { user } = useAuth();
   const { channels } = useChannels(selectedServerId);
   const channel = channels.find(c => c.id === selectedChannelId);
+
+  // If the user is in a voice channel and that voice channel is selected, show Jitsi
+  const voiceChannel = activeVoiceChannelId ? channels.find(c => c.id === activeVoiceChannelId) : null;
+
+  const handleLeaveVoice = async () => {
+    if (user) await leaveVoiceChannel(user.id);
+    setActiveVoiceChannel(null);
+  };
+
+  // Show Jitsi panel when user is in a voice channel and it's the selected channel
+  if (voiceChannel && selectedChannelId === activeVoiceChannelId) {
+    const displayName = user?.email?.split('@')[0] ?? 'User';
+    return (
+      <JitsiVoicePanel
+        channelId={voiceChannel.id}
+        channelName={voiceChannel.name}
+        username={displayName}
+        onLeave={handleLeaveVoice}
+      />
+    );
+  }
 
   if (!selectedChannelId || !channel) {
     return (

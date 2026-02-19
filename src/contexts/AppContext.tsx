@@ -8,6 +8,9 @@ interface AppState {
   selectedChannelId: string | null;
   showMembersSidebar: boolean;
   currentUserProfile: Profile | null;
+  // Voice channel state
+  activeVoiceChannelId: string | null;
+  setActiveVoiceChannel: (id: string | null) => void;
   setSelectedServer: (id: string | null) => void;
   setSelectedChannel: (id: string | null) => void;
   toggleMembersSidebar: () => void;
@@ -25,6 +28,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [selectedChannelId, setSelectedChannelIdState] = useState<string | null>(null);
   const [showMembersSidebar, setShowMembersSidebar] = useState(true);
   const [currentUserProfile, setCurrentUserProfile] = useState<Profile | null>(null);
+  const [activeVoiceChannelId, setActiveVoiceChannelId] = useState<string | null>(null);
 
   // Fetch user profile when user logs in
   useEffect(() => {
@@ -54,6 +58,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       selectedChannelId,
       showMembersSidebar,
       currentUserProfile,
+      activeVoiceChannelId,
+      setActiveVoiceChannel: setActiveVoiceChannelId,
       setSelectedServer,
       setSelectedChannel,
       toggleMembersSidebar: () => setShowMembersSidebar(p => !p),

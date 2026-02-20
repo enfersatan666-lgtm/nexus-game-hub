@@ -151,10 +151,12 @@ const MessageBubble = React.memo(({
 const MessageList: React.FC<{
   channelName: string;
   channelTopic: string | null;
-}> = ({ channelName, channelTopic }) => {
-  const { selectedChannelId } = useApp();
+  messages: MessageWithProfile[];
+  loading: boolean;
+  editMessage: (id: string, content: string) => void;
+  deleteMessage: (id: string) => void;
+}> = ({ channelName, channelTopic, messages, loading, editMessage, deleteMessage }) => {
   const { user } = useAuth();
-  const { messages, loading, editMessage, deleteMessage } = useMessages(selectedChannelId);
   const currentUserId = user?.id ?? '';
 
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -258,9 +260,12 @@ const MessageList: React.FC<{
 };
 
 // ── Message input ─────────────────────────────────────────────────────────────
-const MessageInput: React.FC<{ channelName: string }> = ({ channelName }) => {
+const MessageInput: React.FC<{
+  channelName: string;
+  sendMessage: (content: string) => Promise<void>;
+  sending: boolean;
+}> = ({ channelName, sendMessage, sending }) => {
   const { selectedChannelId } = useApp();
-  const { sendMessage, sending } = useMessages(selectedChannelId);
   const [value, setValue] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const MAX = 2000;
@@ -329,6 +334,7 @@ const ChatArea: React.FC = () => {
   const { user } = useAuth();
   const { channels } = useChannels(selectedServerId);
   const channel = channels.find(c => c.id === selectedChannelId);
+  const { messages, loading, sendMessage, sending, editMessage, deleteMessage } = useMessages(selectedChannelId);
 
   // If the user is in a voice channel and that voice channel is selected, show Jitsi
   const voiceChannel = activeVoiceChannelId ? channels.find(c => c.id === activeVoiceChannelId) : null;
@@ -385,7 +391,14 @@ const ChatArea: React.FC = () => {
       </div>
 
       {/* Messages */}
-      <MessageList channelName={channel.name} channelTopic={channel.topic} />
+      <MessageList
+        channelName={channel.name}
+        channelTopic={channel.topic}
+        messages={messages}
+        loading={loading}
+        editMessage={editMessage}
+        deleteMessage={deleteMessage}
+      />
 
       {/* Typing indicator placeholder */}
       <div className="px-4 h-6 flex items-center flex-shrink-0">
@@ -399,7 +412,7 @@ const ChatArea: React.FC = () => {
       </div>
 
       {/* Input */}
-      <MessageInput channelName={channel.name} />
+      <MessageInput channelName={channel.name} sendMessage={sendMessage} sending={sending} />
     </div>
   );
 };

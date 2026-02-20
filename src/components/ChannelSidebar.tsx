@@ -14,7 +14,7 @@ const ChannelIcon: React.FC<{ type: ChannelRow['type']; className?: string }> = 
   return <Hash className={className} />;
 };
 
-const ChannelSidebar: React.FC = () => {
+const ChannelSidebar: React.FC<{ onOpenSettings?: () => void }> = ({ onOpenSettings }) => {
   const { selectedServerId, selectedChannelId, setSelectedChannel, currentUserProfile, toggleMembersSidebar, activeVoiceChannelId, setActiveVoiceChannel } = useApp();
   const { user: authUser, logout } = useAuth();
   const { channels, loading, createChannel } = useChannels(selectedServerId);
@@ -204,7 +204,7 @@ const ChannelSidebar: React.FC = () => {
         <div className="flex items-center gap-1">
           <button className="p-1 text-muted-foreground hover:text-foreground transition-colors"><Mic className="w-4 h-4" /></button>
           <button className="p-1 text-muted-foreground hover:text-foreground transition-colors"><Headphones className="w-4 h-4" /></button>
-          <button onClick={logout} className="p-1 text-muted-foreground hover:text-foreground transition-colors" title="Logout">
+          <button onClick={onOpenSettings} className="p-1 text-muted-foreground hover:text-foreground transition-colors" title="User Settings">
             <Settings className="w-4 h-4" />
           </button>
         </div>

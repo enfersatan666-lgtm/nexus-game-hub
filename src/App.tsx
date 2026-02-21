@@ -9,6 +9,7 @@ import Login from "./pages/Login";
 import Register from "./pages/Register";
 import ForgotPassword from "./pages/ForgotPassword";
 import AppLayout from "./pages/AppLayout";
+import InvitePage from "./pages/InvitePage";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -34,6 +35,7 @@ const AppRoutes = () => (
     <Route path="/register" element={<AuthRoute><Register /></AuthRoute>} />
     <Route path="/forgot-password" element={<AuthRoute><ForgotPassword /></AuthRoute>} />
     <Route path="/channels" element={<ProtectedRoute><AppLayout /></ProtectedRoute>} />
+    <Route path="/invite/:code" element={<InvitePage />} />
     <Route path="*" element={<NotFound />} />
   </Routes>
 );

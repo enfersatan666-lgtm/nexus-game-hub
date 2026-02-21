@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Hash, Volume2, Megaphone, ChevronDown, Plus, Settings, Search, Mic, Headphones, PhoneOff, Users } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { Hash, Volume2, Megaphone, ChevronDown, Plus, Settings, Search, Mic, Headphones, PhoneOff, Users, UserPlus, Trash2, Link2 } from 'lucide-react';
 import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useChannels } from '@/hooks/useChannels';
@@ -14,7 +14,12 @@ const ChannelIcon: React.FC<{ type: ChannelRow['type']; className?: string }> = 
   return <Hash className={className} />;
 };
 
-const ChannelSidebar: React.FC<{ onOpenSettings?: () => void }> = ({ onOpenSettings }) => {
+interface ChannelSidebarProps {
+  onOpenSettings?: () => void;
+  onOpenServerSettings?: () => void;
+}
+
+const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenServerSettings }) => {
   const { selectedServerId, selectedChannelId, setSelectedChannel, currentUserProfile, toggleMembersSidebar, activeVoiceChannelId, setActiveVoiceChannel } = useApp();
   const { user: authUser, logout } = useAuth();
   const { channels, loading, createChannel } = useChannels(selectedServerId);
@@ -22,6 +27,19 @@ const ChannelSidebar: React.FC<{ onOpenSettings?: () => void }> = ({ onOpenSetti
   const [textOpen, setTextOpen] = useState(true);
   const [voiceOpen, setVoiceOpen] = useState(true);
   const [serverName, setServerName] = useState('');
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
+  // Close dropdown on outside click
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, []);
 
   // Fetch server name
   React.useEffect(() => {
@@ -52,7 +70,6 @@ const ChannelSidebar: React.FC<{ onOpenSettings?: () => void }> = ({ onOpenSetti
   const handleJoinVoice = async (ch: ChannelRow) => {
     if (!authUser) return;
     if (activeVoiceChannelId === ch.id) {
-      // Leave if already in this channel
       await leaveVoiceChannel(authUser.id);
       setActiveVoiceChannel(null);
     } else {
@@ -64,11 +81,43 @@ const ChannelSidebar: React.FC<{ onOpenSettings?: () => void }> = ({ onOpenSetti
 
   return (
     <div className="w-60 min-w-[240px] bg-nexus-darker flex flex-col">
-      {/* Server header */}
-      <button className="h-12 px-4 flex items-center justify-between border-b border-border/50 hover:bg-nexus-light/30 transition-colors">
-        <span className="font-semibold text-foreground text-sm truncate">{serverName || 'Select a Server'}</span>
-        <ChevronDown className="w-4 h-4 text-muted-foreground" />
-      </button>
+      {/* Server header with dropdown */}
+      <div className="relative" ref={dropdownRef}>
+        <button
+          onClick={() => setDropdownOpen(p => !p)}
+          className="w-full h-12 px-4 flex items-center justify-between border-b border-border/50 hover:bg-nexus-light/30 transition-colors"
+        >
+          <span className="font-semibold text-foreground text-sm truncate">{serverName || 'Select a Server'}</span>
+          <ChevronDown className={`w-4 h-4 text-muted-foreground transition-transform ${dropdownOpen ? 'rotate-180' : ''}`} />
+        </button>
+
+        {dropdownOpen && (
+          <div className="absolute top-12 left-2 right-2 bg-nexus-darkest border border-border rounded-lg shadow-xl z-30 py-1.5">
+            <button
+              onClick={() => { setDropdownOpen(false); onOpenServerSettings?.(); }}
+              className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-muted-foreground hover:bg-nexus-light/20 hover:text-foreground transition-colors"
+            >
+              <Settings className="w-4 h-4" />
+              Server Settings
+            </button>
+            <button
+              onClick={() => { setDropdownOpen(false); onOpenServerSettings?.(); }}
+              className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-muted-foreground hover:bg-nexus-light/20 hover:text-foreground transition-colors"
+            >
+              <UserPlus className="w-4 h-4" />
+              Invite People
+            </button>
+            <div className="h-px bg-border/50 my-1 mx-2" />
+            <button
+              onClick={() => { setDropdownOpen(false); createChannel('new-channel', 'text'); }}
+              className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-muted-foreground hover:bg-nexus-light/20 hover:text-foreground transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              Create Channel
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* Search */}
       <div className="px-2 py-2">

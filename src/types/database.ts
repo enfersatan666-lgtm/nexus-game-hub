@@ -3,6 +3,9 @@ export interface Profile {
   username: string;
   discriminator: string;
   avatar_url: string | null;
+  banner_url: string | null;
+  bio: string | null;
+  pronouns: string | null;
   status: 'online' | 'idle' | 'dnd' | 'offline';
   custom_status: string | null;
   created_at: string;

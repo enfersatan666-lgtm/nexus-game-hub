@@ -4,60 +4,60 @@
 
 @layer base {
   :root {
-    --background: 223 7% 20%;
-    --foreground: 210 17% 95%;
+    --background: 200 18% 14%;
+    --foreground: 180 10% 92%;
 
-    --card: 225 6% 13%;
-    --card-foreground: 210 17% 95%;
+    --card: 200 20% 10%;
+    --card-foreground: 180 10% 92%;
 
-    --popover: 225 6% 13%;
-    --popover-foreground: 210 17% 95%;
+    --popover: 200 20% 10%;
+    --popover-foreground: 180 10% 92%;
 
-    --primary: 235 86% 65%;
+    --primary: 168 72% 45%;
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 228 6% 15%;
-    --secondary-foreground: 210 17% 80%;
+    --secondary: 200 16% 12%;
+    --secondary-foreground: 180 10% 75%;
 
-    --muted: 223 7% 25%;
-    --muted-foreground: 214 10% 55%;
+    --muted: 200 14% 18%;
+    --muted-foreground: 195 10% 50%;
 
-    --accent: 235 86% 65%;
+    --accent: 168 72% 45%;
     --accent-foreground: 0 0% 100%;
 
-    --destructive: 0 84% 60%;
+    --destructive: 0 72% 55%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 225 6% 18%;
-    --input: 225 6% 18%;
-    --ring: 235 86% 65%;
+    --border: 200 14% 16%;
+    --input: 200 14% 16%;
+    --ring: 168 72% 45%;
 
     --radius: 0.5rem;
 
     /* Nexus custom tokens */
-    --nexus-bg-darkest: 228 6% 10%;
-    --nexus-bg-darker: 225 6% 13%;
-    --nexus-bg-dark: 223 7% 20%;
-    --nexus-bg-light: 223 7% 25%;
-    --nexus-bg-hover: 223 7% 28%;
-    --nexus-accent: 235 86% 65%;
-    --nexus-accent-glow: 235 86% 72%;
-    --nexus-green: 139 47% 44%;
-    --nexus-yellow: 38 96% 54%;
-    --nexus-red: 0 84% 60%;
-    --nexus-neon: 197 100% 50%;
-    --nexus-text-primary: 210 17% 95%;
-    --nexus-text-secondary: 214 10% 65%;
-    --nexus-text-muted: 214 10% 45%;
+    --nexus-bg-darkest: 200 22% 7%;
+    --nexus-bg-darker: 200 20% 10%;
+    --nexus-bg-dark: 200 18% 14%;
+    --nexus-bg-light: 200 14% 20%;
+    --nexus-bg-hover: 200 12% 24%;
+    --nexus-accent: 168 72% 45%;
+    --nexus-accent-glow: 168 72% 55%;
+    --nexus-green: 152 55% 48%;
+    --nexus-yellow: 42 90% 55%;
+    --nexus-red: 0 72% 55%;
+    --nexus-neon: 180 80% 55%;
+    --nexus-text-primary: 180 10% 92%;
+    --nexus-text-secondary: 195 10% 62%;
+    --nexus-text-muted: 195 8% 42%;
 
-    --sidebar-background: 228 6% 10%;
-    --sidebar-foreground: 210 17% 80%;
-    --sidebar-primary: 235 86% 65%;
+    --sidebar-background: 200 22% 7%;
+    --sidebar-foreground: 180 10% 75%;
+    --sidebar-primary: 168 72% 45%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 223 7% 20%;
-    --sidebar-accent-foreground: 210 17% 95%;
-    --sidebar-border: 225 6% 18%;
-    --sidebar-ring: 235 86% 65%;
+    --sidebar-accent: 200 18% 14%;
+    --sidebar-accent-foreground: 180 10% 92%;
+    --sidebar-border: 200 14% 16%;
+    --sidebar-ring: 168 72% 45%;
   }
 }
 

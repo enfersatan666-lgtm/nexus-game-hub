@@ -19,12 +19,18 @@ export interface ServerRow {
   created_at: string;
 }
 
+export type MemberRole = 'owner' | 'admin' | 'moderator' | 'member';
+
 export interface ServerMember {
   id: string;
   server_id: string;
   user_id: string;
-  role: 'owner' | 'admin' | 'moderator' | 'member';
+  role: MemberRole;
   joined_at: string;
+}
+
+export interface MemberWithProfile extends ServerMember {
+  profiles: Pick<Profile, 'username' | 'discriminator' | 'avatar_url' | 'status'> | null;
 }
 
 export interface ChannelRow {

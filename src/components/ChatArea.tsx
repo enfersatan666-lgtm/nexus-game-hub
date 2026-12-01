@@ -460,7 +460,7 @@ const ChatArea: React.FC = () => {
   };
 
   if (voiceChannel && selectedChannelId === activeVoiceChannelId) {
-    const displayName = user?.email?.split('@')[0] ?? 'User';
+    const displayName = user?.username ?? 'User';
     return (
       <JitsiVoicePanel
         channelId={voiceChannel.id}

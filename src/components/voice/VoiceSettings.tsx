@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Mic } from 'lucide-react';
 import type { MicTest } from '@/lib/webrtc';
 import { MicMeter } from './MicMeter';
+import { VideoQualitySettings } from './VideoQualitySettings';
 import { createMicTest, voiceSession } from './voiceSession';
 import { useVoiceSession } from './useVoiceSession';
 import { classifyMediaError, MIC_MESSAGES } from '@/lib/webrtc';
@@ -41,7 +42,7 @@ export const VoiceSettings: React.FC = () => {
   const getLevel = micLive ? liveLevel : testing ? testLevel : null;
 
   return (
-    <section aria-label="Voice settings" className="border-t border-border bg-nexus-raised/40 px-4 py-3 grid gap-3 sm:grid-cols-2 flex-shrink-0">
+    <section aria-label="Voice settings" className="border-t border-border bg-nexus-raised/40 px-4 py-3 grid gap-3 sm:grid-cols-2 flex-shrink-0 max-h-[50vh] overflow-y-auto">
       <label className="grid gap-1 text-[11px] text-muted-foreground">
         <span className="nexus-tag">Input device</span>
         <select
@@ -86,6 +87,8 @@ export const VoiceSettings: React.FC = () => {
           {testError ?? (micLive ? 'Speak to see your level. This is what others receive when you are unmuted.' : testing ? 'Speak to test your microphone.' : 'Run a quick test to check your microphone.')}
         </p>
       </div>
+
+      <VideoQualitySettings />
     </section>
   );
 };

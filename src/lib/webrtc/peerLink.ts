@@ -1,6 +1,7 @@
 import { PEER_TIMING } from './config';
 import type { IceCandidateInit, SessionDescriptionInit } from './protocol';
 import { decideIncomingOffer, derivePeerStatus, type PeerStatus } from './negotiation';
+import { applyPolicyToParameters, extractOutboundVideo, policySignature, type OutboundVideoStats, type VideoSendPolicy } from './videoQuality';
 
 export interface PeerLinkOptions {
   peerId: string;
@@ -47,6 +48,9 @@ export class PeerLink {
   private audioTrack: MediaStreamTrack | null;
   private videoTrack: MediaStreamTrack | null;
   private chain: Promise<void> = Promise.resolve();
+  private policy: VideoSendPolicy | null = null;
+  private appliedSig = '';
+  private paramChain: Promise<void> = Promise.resolve();
   private timers = new Set<ReturnType<typeof setTimeout>>();
   private graceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -106,7 +110,47 @@ export class PeerLink {
 
   setVideoTrack(track: MediaStreamTrack | null): void {
     this.videoTrack = track;
-    if (this.videoSender) void this.videoSender.replaceTrack(track).catch(() => {});
+    this.appliedSig = '';
+    if (this.videoSender) {
+      void this.videoSender.replaceTrack(track).catch(() => {}).then(() => this.applyPolicy());
+    }
+  }
+
+  /** Limits enforced on the outgoing video sender (bitrate, frame rate, downscale). null = none. */
+  setVideoPolicy(policy: VideoSendPolicy | null): void {
+    this.policy = policy;
+    this.appliedSig = '';
+    void this.applyPolicy();
+  }
+
+  /** Re-check the sender against the policy (cheap: skipped when nothing changed). */
+  applyPolicy(): Promise<void> {
+    this.paramChain = this.paramChain.then(() => this.doApplyPolicy()).catch(() => { /* sender gone / unsupported */ });
+    return this.paramChain;
+  }
+
+  private async doApplyPolicy(): Promise<void> {
+    const sender = this.videoSender;
+    const track = this.videoTrack;
+    const policy = this.policy;
+    if (this.closed || !sender || !track || !policy || typeof sender.getParameters !== 'function') return;
+    const settings = typeof track.getSettings === 'function' ? track.getSettings() : {};
+    const size = { width: settings.width, height: settings.height };
+    const sig = policySignature(policy, size);
+    if (sig === this.appliedSig) return;
+    const params = sender.getParameters();
+    // Before the first negotiation the encodings may be empty: applying then would be lost.
+    if (!params.encodings || params.encodings.length === 0) { if (this.pc.signalingState !== 'stable') return; }
+    applyPolicyToParameters(params, policy, size);
+    await sender.setParameters(params);
+    this.appliedSig = sig;
+  }
+
+  /** Raw outbound video stats of this link (for the settings stats line). */
+  async getVideoStats(): Promise<OutboundVideoStats | null> {
+    const sender = this.videoSender;
+    if (!sender || !this.videoTrack || typeof sender.getStats !== 'function') return null;
+    try { return extractOutboundVideo(await sender.getStats()); } catch { return null; }
   }
 
   restartIce(): void {
@@ -186,7 +230,7 @@ export class PeerLink {
       } else if (kind === 'video' && !this.videoSender) {
         this.videoSender = t.sender;
         t.direction = 'sendrecv';
-        if (this.videoTrack) void t.sender.replaceTrack(this.videoTrack).catch(() => {});
+        if (this.videoTrack) void t.sender.replaceTrack(this.videoTrack).catch(() => {}).then(() => this.applyPolicy());
       }
     }
   }
@@ -197,6 +241,8 @@ export class PeerLink {
     if (next === 'connected') {
       this.wasConnected = true;
       this.autoRestarts = 0;
+      this.appliedSig = '';
+      void this.applyPolicy();
       if (this.graceTimer) { clearTimeout(this.graceTimer); this.graceTimer = null; }
     } else if (next === 'reconnecting' && !this.graceTimer) {
       this.graceTimer = setTimeout(() => {

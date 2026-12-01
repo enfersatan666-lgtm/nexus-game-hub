@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase';
 import { createSupabaseSignaling, MicTest, RTC_CONFIG, VoiceSession } from '@/lib/webrtc';
 import type { AudioContextLike } from '@/lib/webrtc/levelMonitor';
 import { voiceControlsStore } from './voiceControls';
+import { videoQualityStore } from './videoQualityStore';
 
 // Looked up lazily: navigator.mediaDevices is undefined in insecure contexts and in tests.
 const media: MediaDevicesLike = {
@@ -38,6 +39,11 @@ export const createMicTest = () => new MicTest(media, createAudioContext);
 const syncControls = () => voiceSession.setControls(voiceControlsStore.getState());
 voiceControlsStore.subscribe(syncControls);
 syncControls();
+
+// tier / quality selection changes are enforced on the live call (constraints + sender parameters)
+const syncVideoQuality = () => voiceSession.setVideoQuality(videoQualityStore.getState());
+videoQualityStore.subscribe(syncVideoQuality);
+syncVideoQuality();
 
 // signing out must never leave a live call behind
 supabase.auth.onAuthStateChange(event => { if (event === 'SIGNED_OUT') voiceSession.leave(); });

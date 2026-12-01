@@ -182,9 +182,11 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
   const voiceChannels = useMemo(() => channels.filter(c => c.type === 'voice' && matches(c)), [channels, q]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const displayName = currentUserProfile?.username ?? authUser?.username ?? 'User';
-  const displayEmail = authUser?.email ?? '';
+  // Privacy: never show the email here (screen sharing). Custom status first, else the presence label.
+  const PRESENCE_LABELS: Record<string, string> = { online: 'Online', idle: 'Idle', dnd: 'Do not disturb', offline: 'Invisible' };
   const userId = authUser?.id ?? '0';
   const status = currentUserProfile?.status ?? 'online';
+  const subtitle = currentUserProfile?.custom_status?.trim() || PRESENCE_LABELS[status] || 'Online';
   const discriminator = currentUserProfile?.discriminator ?? '0000';
 
   const statusColors: Record<string, string> = {
@@ -411,7 +413,7 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
           </button>
           <button className="flex-1 min-w-0 text-left" onClick={() => setProfilePanelOpen(true)}>
             <p className="text-xs font-semibold text-foreground truncate">{displayName}<span className="nexus-mono text-muted-foreground font-normal">#{discriminator}</span></p>
-            <p className="text-[10px] text-muted-foreground truncate">{displayEmail}</p>
+            <p className="text-[10px] text-muted-foreground truncate">{subtitle}</p>
           </button>
           <div className="flex items-center gap-0.5">
             <button

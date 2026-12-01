@@ -8,3 +8,4 @@ export type { VoiceSessionState, ParticipantInfo, MicStatus, Phase, DeviceOption
 export { MicTest } from './micTest';
 export { createSupabaseSignaling } from './supabaseSignaling';
 export * from './layout';
+export * from './videoQuality';

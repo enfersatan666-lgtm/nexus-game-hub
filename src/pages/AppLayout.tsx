@@ -8,9 +8,12 @@ import DirectMessagesPage from '@/pages/DirectMessagesPage';
 import UserSettingsModal from '@/pages/UserSettingsModal';
 import ServerSettingsModal from '@/pages/ServerSettingsModal';
 import { useApp } from '@/contexts/AppContext';
+import NotificationListener from '@/components/notifications/NotificationListener';
+import { useBillingReturn } from '@/components/billing/useBillingReturn';
 
 const AppLayout: React.FC = () => {
   const { appView, selectedServerId, selectedChannelId, showMembersSidebar } = useApp();
+  useBillingReturn();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [serverSettingsOpen, setServerSettingsOpen] = useState(false);
   // Small screens: channel panel becomes a slide-over drawer
@@ -27,6 +30,7 @@ const AppLayout: React.FC = () => {
 
   return (
     <div className="nexus-mesh h-screen w-screen flex gap-3 p-3 overflow-hidden">
+      <NotificationListener />
       <ServerSidebar
         onOpenSettings={() => setSettingsOpen(true)}
         onToggleChannels={() => setChannelsOpen(p => !p)}

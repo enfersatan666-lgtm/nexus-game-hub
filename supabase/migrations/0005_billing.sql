@@ -71,9 +71,11 @@ create trigger sync_profile_tier_trg after insert or update or delete on public.
 
 -- defence in depth: a client request (auth.uid() not null) can never change profiles.tier
 create or replace function public.guard_profile_tier()
-returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+returns trigger language plpgsql set search_path = public, pg_temp as $$
 begin
-  if auth.uid() is not null and new.tier is distinct from old.tier then
+  -- SECURITY INVOKER on purpose: current_user is the role running the UPDATE. A client statement runs as
+  -- 'authenticated'; the sync trigger (definer, owner role) and the service role are not blocked.
+  if current_user in ('authenticated', 'anon') and new.tier is distinct from old.tier then
     raise exception 'tier cannot be modified by clients';
   end if;
   return new;

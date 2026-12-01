@@ -14,6 +14,7 @@ import ResetPassword from "./pages/ResetPassword";
 import InvitePage from "./pages/InvitePage";
 import Index from "./pages/Index";
 import NotFound from "./pages/NotFound";
+import LegalPage from "./pages/legal/LegalPage";
 
 const queryClient = new QueryClient();
 
@@ -51,6 +52,7 @@ const AppRoutes = () => (
     <Route path="/reset-password" element={<ResetPassword />} />
     <Route path="/channels" element={<ProtectedRoute><AppLayout /></ProtectedRoute>} />
     <Route path="/invite/:code" element={<InvitePage />} />
+    <Route path="/legal/:doc" element={<LegalPage />} />
     <Route path="*" element={<NotFound />} />
   </Routes>
 );

@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Lock, Sparkles } from 'lucide-react';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import UpgradeDialog from '@/components/billing/UpgradeDialog';
 import { useEntitlements } from '@/hooks/useEntitlements';
 import { TIER_LABEL } from '@/lib/entitlements';
 import {
@@ -155,25 +155,7 @@ export const VideoQualitySettings: React.FC = () => {
         </div>
       </details>
 
-      <Dialog open={upgradeOpen} onOpenChange={setUpgradeOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Upgrade</DialogTitle>
-            <DialogDescription>
-              Coming soon — Nexus Plus (5 €/month) and Nexus Pro (10 €/month) will unlock higher video quality, animated avatars, bigger uploads and more emojis.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <button
-              type="button"
-              onClick={() => setUpgradeOpen(false)}
-              className="h-8 px-3 rounded-lg border border-border bg-nexus-raised text-xs text-foreground hover:border-primary/50 hover:text-primary transition-colors nexus-press"
-            >
-              Close
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <UpgradeDialog open={upgradeOpen} onOpenChange={setUpgradeOpen} highlight="video" />
     </div>
   );
 };

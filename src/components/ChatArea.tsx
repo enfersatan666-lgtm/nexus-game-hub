@@ -425,11 +425,12 @@ const ChatArea: React.FC<ChatAreaSlots> = ({ composerAccessory, composerAboveSlo
   const { typingUsers, notifyTyping } = useTyping(channel && channel.type !== 'voice' ? channel.id : null);
 
   // ── Unread: read last_read_at BEFORE marking the channel read, to place the "NEW" divider
+  const userId = user?.id ?? null;
   const { byChannel, markRead } = useUnread(selectedServerId);
   const [lastRead, setLastRead] = useState<{ channelId: string; at: string | null } | null>(null);
   useEffect(() => {
     setLastRead(null);
-    if (!selectedChannelId || !user) return;
+    if (!selectedChannelId || !userId) return;
     let cancelled = false;
     void (async () => {
       let at: string | null = null;
@@ -437,7 +438,7 @@ const ChatArea: React.FC<ChatAreaSlots> = ({ composerAccessory, composerAboveSlo
         const { data } = await supabase
           .from('channel_reads')
           .select('last_read_at')
-          .eq('user_id', user.id)
+          .eq('user_id', userId)
           .eq('channel_id', selectedChannelId)
           .maybeSingle();
         at = (data as { last_read_at?: string } | null)?.last_read_at ?? null;
@@ -445,7 +446,7 @@ const ChatArea: React.FC<ChatAreaSlots> = ({ composerAccessory, composerAboveSlo
       if (!cancelled) setLastRead({ channelId: selectedChannelId, at });
     })();
     return () => { cancelled = true; };
-  }, [selectedChannelId, user]);
+  }, [selectedChannelId, userId]);
   const lastReadReady = !!lastRead && lastRead.channelId === selectedChannelId;
 
   // The divider is frozen for the whole visit: computed once, when history and last_read_at are both known.

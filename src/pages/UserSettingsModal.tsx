@@ -10,6 +10,10 @@ import { OUTPUT_PRESETS, croppedFileName } from '@/lib/imageCrop';
 import ImageCropDialog from '@/components/imageCrop/ImageCropDialog';
 import { getInitials, getAvatarColor } from '@/data/mockData';
 import { ProfileBadges } from '@/components/dm/ProfileExtras';
+import { Bell } from 'lucide-react';
+import { NotificationSettings } from '@/components/notifications/NotificationSettings';
+import AccountDataPanel from '@/components/account/AccountDataPanel';
+import SubscriptionPanel from '@/components/billing/SubscriptionPanel';
 import {
   ACCENT_PRESETS, ACTIVITY_MAX, ACTIVITY_PRESETS, LINK_LABEL_MAX, MAX_LINKS, linkHost, normalizeAccent, normalizeActivity,
   parseStoredLinks, safeAccent, sameLinks, validateLinkDrafts, type LinkDraft, type RichProfile,
@@ -19,12 +23,13 @@ import type { Profile, PresenceStatus, ProfileLink, ProfileUpdate } from '@/type
 /** Columns added by migration 0004 on top of the historical ProfileUpdate. */
 type FullProfilePatch = ProfileUpdate & { activity?: string | null; accent_color?: string | null; links?: ProfileLink[] };
 
-type Tab = 'profile' | 'presence' | 'account';
+type Tab = 'profile' | 'presence' | 'notifications' | 'account';
 
 const TABS: { id: Tab; label: string; hint: string; icon: React.ReactNode }[] = [
   { id: 'profile', label: 'Profile', hint: 'Avatar, banner, bio', icon: <UserRound className="w-4 h-4" /> },
   { id: 'presence', label: 'Status', hint: 'Presence and custom status', icon: <Radio className="w-4 h-4" /> },
-  { id: 'account', label: 'Account', hint: 'Email, identity, sign out', icon: <KeyRound className="w-4 h-4" /> },
+  { id: 'notifications', label: 'Notifications', hint: 'Desktop alerts and mutes', icon: <Bell className="w-4 h-4" /> },
+  { id: 'account', label: 'Account', hint: 'Email, plan, data, sign out', icon: <KeyRound className="w-4 h-4" /> },
 ];
 
 const STATUS_OPTIONS: { value: PresenceStatus; label: string; desc: string; dot: string }[] = [
@@ -891,6 +896,12 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
               </section>
             )}
 
+            {profile && tab === 'notifications' && (
+              <section role="tabpanel" id="panel-notifications" aria-labelledby="tab-notifications" className="space-y-6 max-w-xl">
+                <NotificationSettings />
+              </section>
+            )}
+
             {profile && tab === 'account' && (
               <section role="tabpanel" id="panel-account" aria-labelledby="tab-account" className="space-y-6 max-w-xl">
                 <header>
@@ -926,6 +937,14 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
                     <p className="text-sm text-foreground">{memberSince}</p>
                   </div>
                 )}
+
+                <div className="pt-4 border-t border-border">
+                  <SubscriptionPanel />
+                </div>
+
+                <div className="pt-4 border-t border-border">
+                  <AccountDataPanel />
+                </div>
 
                 <div className="pt-4 border-t border-border">
                   <button

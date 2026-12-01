@@ -428,9 +428,9 @@ create trigger guard_message_report_trg before update on public.message_reports
 
 -- profiles.badges is never client-writable (defence in depth on top of the column grants)
 create or replace function public.guard_profile_badges()
-returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+returns trigger language plpgsql set search_path = public, pg_temp as $$
 begin
-  if auth.uid() is not null and new.badges is distinct from old.badges then
+  if current_user in ('authenticated', 'anon') and new.badges is distinct from old.badges then
     raise exception 'badges cannot be modified by clients';
   end if;
   return new;

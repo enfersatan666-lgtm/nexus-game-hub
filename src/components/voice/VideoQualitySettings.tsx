@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Lock, Sparkles } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useEntitlements } from '@/hooks/useEntitlements';
@@ -45,6 +45,7 @@ const QualityControl: React.FC<{
   label: string; choices: readonly QualityChoice[]; selected: ChoiceId; help: string;
   ultraLocked: boolean; onSelect: (c: QualityChoice) => void; onLocked: () => void;
 }> = ({ label, choices, selected, help, ultraLocked, onSelect, onLocked }) => {
+  const labelId = useId();
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const focusIdx = Math.max(0, choices.findIndex(c => c.id === selected));
 
@@ -59,10 +60,11 @@ const QualityControl: React.FC<{
 
   return (
     <div className="grid gap-1.5">
-      <span className="nexus-tag" id={`${label}-lbl`}>{label}</span>
+      <span className="nexus-tag" id={labelId}>{label}</span>
       <div className="flex flex-col sm:flex-row gap-2">
-        <div role="radiogroup" aria-labelledby={`${label}-lbl`} onKeyDown={onKeyDown}
-          className="grid grid-cols-3 gap-1 flex-1 p-1 rounded-lg border border-border bg-nexus-raised/50">
+        <div role="radiogroup" aria-labelledby={labelId} onKeyDown={onKeyDown}
+          style={{ gridTemplateColumns: `repeat(${choices.length}, minmax(0, 1fr))` }}
+          className="grid gap-1 flex-1 p-1 rounded-lg border border-border bg-nexus-raised/50">
           {choices.map((c, i) => {
             const on = c.id === selected;
             return (
@@ -82,17 +84,17 @@ const QualityControl: React.FC<{
             );
           })}
         </div>
-        <button
+        {ultraLocked && <button
           type="button"
           aria-disabled="true"
           onClick={onLocked}
-          className={`min-h-11 px-3 rounded-lg border border-dashed border-border bg-nexus-raised/50 text-xs sm:text-sm text-muted-foreground/80 flex items-center justify-center gap-1.5 hover:border-primary/50 transition-colors ${FOCUS} ${ultraLocked ? '' : 'hidden'}`}
+          className={`min-h-11 px-3 rounded-lg border border-dashed border-border bg-nexus-raised/50 text-xs sm:text-sm text-muted-foreground/80 flex items-center justify-center gap-1.5 hover:border-primary/50 transition-colors ${FOCUS}`}
         >
           Ultra
           <span className="flex items-center gap-0.5 text-[10px] uppercase tracking-wider text-primary/80">
             <Lock className="w-2.5 h-2.5" />Nexus Plus
           </span>
-        </button>
+        </button>}
       </div>
       <p className="text-[11px] text-muted-foreground">{help}</p>
     </div>
@@ -117,7 +119,7 @@ export const VideoQualitySettings: React.FC = () => {
   const struggling = strugglingMessage(stats.limitation);
 
   const camChoices: readonly QualityChoice[] = camUltra
-    ? [...CAMERA_CHOICES.slice(1), { id: 'ultra', label: 'Ultra', presetId: camUltra.id }] : CAMERA_CHOICES;
+    ? [...CAMERA_CHOICES, { id: 'ultra', label: 'Ultra', presetId: camUltra.id }] : CAMERA_CHOICES;
   const scrChoices: readonly QualityChoice[] = scrUltra
     ? [...SCREEN_CHOICES, { id: 'ultra', label: 'Ultra', presetId: scrUltra.id, hint: q.screenHint }] : SCREEN_CHOICES;
 

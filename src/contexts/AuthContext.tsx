@@ -35,7 +35,7 @@ function mapUser(user: User, profile: Profile | null): AuthUser {
   return {
     id: user.id,
     email: user.email ?? '',
-    username: profile?.username ?? user.user_metadata?.username ?? user.email?.split('@')[0] ?? 'User',
+    username: profile?.username ?? user.user_metadata?.username ?? 'User',
     discriminator: profile?.discriminator ?? '0000',
     avatarUrl: profile ? profile.avatar_url ?? undefined : user.user_metadata?.avatar_url,
     bannerUrl: profile?.banner_url ?? undefined,

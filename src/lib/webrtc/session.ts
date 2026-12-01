@@ -1,8 +1,13 @@
-import { AUDIO_CONSTRAINTS, SIGNAL_EVENT, SPEAKING, VIDEO_CONSTRAINTS } from './config';
+import { AUDIO_CONSTRAINTS, SIGNAL_EVENT, SPEAKING } from './config';
 import { LevelMonitor, type AudioContextLike } from './levelMonitor';
 import { CAMERA_MESSAGES, MIC_MESSAGES, SCREEN_ERROR, classifyMediaError } from './mediaErrors';
 import { isInitiator, newSessionId, type PeerStatus } from './negotiation';
 import { PeerLink } from './peerLink';
+import type { Tier } from '@/lib/entitlements';
+import {
+  BANDWIDTH_NOTICE, DEFAULT_VIDEO_QUALITY, buildSendPolicy, buildVideoConstraints, resolveEffective,
+  type ContentHint, type OutboundVideoStats, type SavedVideoQuality, type VideoSendPolicy, type VideoSource,
+} from './videoQuality';
 import {
   isAddressedTo, parsePresenceMeta, parseVoiceMessage,
   type PresenceMeta, type VideoKind, type VoiceMessage,
@@ -60,6 +65,8 @@ export interface VoiceSessionState {
   cameraOn: boolean;
   screenOn: boolean;
   mediaError: string | null;
+  /** One-line notice when outgoing screen share was lowered because of the number of peers. */
+  bandwidthNotice: string | null;
   /** Effective mute state broadcast to others (user mute, missing permission or no mic). */
   muted: boolean;
   deafened: boolean;
@@ -89,7 +96,7 @@ const EMPTY_SET: Set<string> = new Set();
 
 const initialState = (): VoiceSessionState => ({
   channelId: null, phase: 'idle', signalingError: null,
-  micStatus: 'off', micError: null, cameraOn: false, screenOn: false, mediaError: null,
+  micStatus: 'off', micError: null, cameraOn: false, screenOn: false, mediaError: null, bandwidthNotice: null,
   muted: false, deafened: false, participants: [], peerStatus: {}, speaking: EMPTY_SET, videos: {},
   inputs: [], outputs: [], inputDeviceId: '', outputDeviceId: '', canSetOutput: false,
 });
@@ -106,6 +113,7 @@ export class VoiceSession {
   private canVideo = true;
   private inputDeviceId = '';
   private outputDeviceId = '';
+  private quality: SavedVideoQuality & { tier: Tier } = { ...DEFAULT_VIDEO_QUALITY, tier: 'free' };
 
   // per-call
   private self: JoinParams | null = null;
@@ -126,6 +134,7 @@ export class VoiceSession {
   private screenStream: MediaStream | null = null;
   private localVideoStream: MediaStream | null = null;
   private deviceListener: (() => void) | null = null;
+  private policyTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly deps: VoiceSessionDeps) {
     this.now = deps.now ?? Date.now;
@@ -238,6 +247,7 @@ export class VoiceSession {
     this.stopTracks(this.cameraStream); this.cameraStream = null;
     this.stopTracks(this.screenStream); this.screenStream = null;
     this.localVideoStream = null;
+    this.syncPolicyTimer();
     if (this.tickTimer) clearInterval(this.tickTimer);
     this.tickTimer = null;
     this.monitor?.dispose();
@@ -349,6 +359,7 @@ export class VoiceSession {
     });
     this.links.set(peerId, link);
     this.linkBorn.set(peerId, this.now());
+    this.pushVideoPolicy();
     this.set({ peerStatus: { ...this.state.peerStatus, [peerId]: 'connecting' } });
     return link;
   }
@@ -364,6 +375,7 @@ export class VoiceSession {
     const peerStatus = { ...this.state.peerStatus }; delete peerStatus[peerId];
     const videos = { ...this.state.videos }; delete videos[peerId];
     this.set({ peerStatus, videos });
+    this.pushVideoPolicy();
   }
 
   /** Manual retry button: rebuild the link from scratch. */
@@ -512,6 +524,8 @@ export class VoiceSession {
     const me = this.self;
     const track = this.videoTrack();
     this.links.forEach(l => l.setVideoTrack(track));
+    this.pushVideoPolicy();
+    this.syncPolicyTimer();
     this.localVideoStream = track ? this.deps.createMediaStream([track]) : null;
     const videos = { ...this.state.videos };
     if (me) { if (this.localVideoStream) videos[me.userId] = this.localVideoStream; else delete videos[me.userId]; }
@@ -525,7 +539,8 @@ export class VoiceSession {
     if (!this.self || !this.canVideo) return;
     const epoch = this.epoch;
     try {
-      const stream = await this.deps.media.getUserMedia({ video: VIDEO_CONSTRAINTS, audio: false });
+      const { camera, limits } = resolveEffective(this.quality.tier, this.quality);
+      const stream = await this.deps.media.getUserMedia({ video: buildVideoConstraints(camera, limits), audio: false });
       if (epoch !== this.epoch || !this.canVideo) { this.stopTracks(stream); return; }
       stream.getVideoTracks()[0].onended = () => { if (this.cameraStream === stream) this.stopCamera(); };
       this.cameraStream = stream;
@@ -551,8 +566,10 @@ export class VoiceSession {
     const epoch = this.epoch;
     if (!this.deps.media.getDisplayMedia) { this.set({ mediaError: 'Screen sharing is not supported here.' }); return; }
     try {
-      const stream = await this.deps.media.getDisplayMedia({ video: true, audio: false });
+      const { screen, limits } = resolveEffective(this.quality.tier, this.quality);
+      const stream = await this.deps.media.getDisplayMedia({ video: buildVideoConstraints(screen, limits), audio: false });
       if (epoch !== this.epoch || !this.canVideo) { this.stopTracks(stream); return; }
+      this.setContentHint(stream.getVideoTracks()[0], this.quality.screenHint);
       // "Stop sharing" in the OS / browser UI ends the track
       stream.getVideoTracks()[0].onended = () => { if (this.screenStream === stream) this.stopScreen(); };
       this.screenStream = stream;
@@ -570,6 +587,65 @@ export class VoiceSession {
     this.stopTracks(this.screenStream);
     this.screenStream = null;
     this.updateVideoSource();
+  }
+
+  // ---------- video quality (tier limits) ----------
+  /** Tier + saved selection. Clamped to the tier here, so a downgraded user falls back by itself. */
+  setVideoQuality(q: SavedVideoQuality & { tier: Tier }): void {
+    const prev = this.quality;
+    this.quality = q;
+    const eff = resolveEffective(q.tier, q);
+    const changed = (src: VideoSource, stream: MediaStream | null) => {
+      const track = stream?.getVideoTracks()[0];
+      if (!track) return;
+      if (src === 'screen') this.setContentHint(track, q.screenHint);
+      if (typeof track.applyConstraints !== 'function') return;
+      const c = buildVideoConstraints(src === 'camera' ? eff.camera : eff.screen, eff.limits);
+      void track.applyConstraints(c).catch(() => {}).then(() => this.pushVideoPolicy());
+    };
+    if (prev.tier !== q.tier || prev.cameraId !== q.cameraId) changed('camera', this.cameraStream);
+    if (prev.tier !== q.tier || prev.screenId !== q.screenId || prev.screenHint !== q.screenHint) changed('screen', this.screenStream);
+    this.pushVideoPolicy();
+  }
+
+  private setContentHint(track: MediaStreamTrack | undefined, hint: ContentHint): void {
+    if (!track) return;
+    try { (track as MediaStreamTrack & { contentHint?: string }).contentHint = hint; } catch { /* unsupported */ }
+  }
+
+  private currentPolicy(): { policy: VideoSendPolicy | null; meshCapped: boolean } {
+    const kind = this.currentVideoKind();
+    if (!kind) return { policy: null, meshCapped: false };
+    const eff = resolveEffective(this.quality.tier, this.quality);
+    const { policy, meshCapped } = buildSendPolicy({
+      source: kind, preset: kind === 'screen' ? eff.screen : eff.camera, limits: eff.limits,
+      peerCount: this.links.size, hint: this.quality.screenHint,
+    });
+    return { policy, meshCapped };
+  }
+
+  /** Enforce the policy on every sender (bitrate, fps, scaleResolutionDownBy) and refresh the mesh notice. */
+  private pushVideoPolicy(): void {
+    const { policy, meshCapped } = this.currentPolicy();
+    this.links.forEach(l => l.setVideoPolicy(policy));
+    const notice = meshCapped ? BANDWIDTH_NOTICE : null;
+    if (notice !== this.state.bandwidthNotice) this.set({ bandwidthNotice: notice });
+  }
+
+  /** The shared screen can change size at any time: re-check the senders every few seconds while sharing. */
+  private syncPolicyTimer(): void {
+    const active = !!this.self && !!this.currentVideoKind();
+    if (active && !this.policyTimer) this.policyTimer = setInterval(() => this.links.forEach(l => void l.applyPolicy()), 4000);
+    else if (!active && this.policyTimer) { clearInterval(this.policyTimer); this.policyTimer = null; }
+  }
+
+  /** Raw stats of the outgoing video of the first peer that has some (null when nothing is sent). */
+  async getOutgoingVideoStats(): Promise<(OutboundVideoStats & { peers: number }) | null> {
+    for (const l of this.links.values()) {
+      const s = await l.getVideoStats();
+      if (s) return { ...s, peers: this.links.size };
+    }
+    return null;
   }
 
   dismissMediaError(): void { this.set({ mediaError: null }); }

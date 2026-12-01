@@ -5,6 +5,8 @@ import {
 } from 'lucide-react';
 import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
+import { useEntitlements } from '@/hooks/useEntitlements';
+import { videoQualityStore } from './videoQualityStore';
 import { useChannelPermissions } from '@/hooks/usePermissions';
 import { PERM } from '@/lib/permissionBits';
 import { gridColumns, resolvePinned } from '@/lib/webrtc';
@@ -57,6 +59,9 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ channelId, channelName, 
   const canVideo = perms.can(PERM.VIDEO);
 
   const s = useVoiceSession();
+  const { tier } = useEntitlements();
+  // The tier limits apply even when the settings panel is closed.
+  useEffect(() => { videoQualityStore.setTier(tier); }, [tier]);
   const { muted: wantMuted, deafened, toggleMute, toggleDeafen } = useVoiceControls();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pinnedRaw, setPinnedRaw] = useState<string | null>(null);
@@ -140,7 +145,7 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ channelId, channelName, 
       </div>
 
       {/* Notices */}
-      {(s.signalingError || micProblem || !canSpeak || s.mediaError) && (
+      {(s.signalingError || micProblem || !canSpeak || s.mediaError || s.bandwidthNotice) && (
         <div className="px-4 pt-3 grid gap-2 flex-shrink-0">
           {s.signalingError && (
             <Notice action={<button type="button" onClick={() => voiceSession.retryConnection()} className={noticeBtn}><RefreshCw className="w-3 h-3" />Retry</button>}>
@@ -155,6 +160,7 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ channelId, channelName, 
           {!canSpeak && (
             <Notice tone="info">You do not have permission to speak in this channel, so your microphone stays muted.</Notice>
           )}
+          {s.bandwidthNotice && <Notice tone="info">{s.bandwidthNotice}</Notice>}
           {s.mediaError && <Notice onDismiss={() => voiceSession.dismissMediaError()}>{s.mediaError}</Notice>}
         </div>
       )}

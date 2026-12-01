@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  X, UserRound, Radio, KeyRound, LogOut, Camera, Trash2, Undo2, Copy, Check, Loader2, AlertCircle, ImagePlus,
+  X, UserRound, Radio, KeyRound, LogOut, Camera, Trash2, Undo2, Copy, Check, Loader2, AlertCircle, ImagePlus, Eye, EyeOff,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth, uploadPublicImage, removePublicImage } from '@/contexts/AuthContext';
 import { friendlyError, validateImageFile, IMAGE_ACCEPT } from '@/lib/errors';
+import { maskEmail } from '@/lib/privacy';
+import { OUTPUT_PRESETS, croppedFileName } from '@/lib/imageCrop';
+import ImageCropDialog from '@/components/imageCrop/ImageCropDialog';
 import { getInitials, getAvatarColor } from '@/data/mockData';
 import type { Profile, PresenceStatus, ProfileUpdate } from '@/types/database';
 
@@ -83,15 +86,17 @@ interface ImageFieldProps {
   draft: ImageDraft;
   onChange: (d: ImageDraft) => void;
   onError: (msg: string | null) => void;
+  onCropOpenChange: (open: boolean) => void;
   variant: 'avatar' | 'banner';
   fallbackLabel: string;
   fallbackColor: string;
 }
 
 const ImageField: React.FC<ImageFieldProps> = ({
-  title, help, currentUrl, draft, onChange, onError, variant, fallbackLabel, fallbackColor,
+  title, help, currentUrl, draft, onChange, onError, onCropOpenChange, variant, fallbackLabel, fallbackColor,
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
+  const [cropFile, setCropFile] = useState<File | null>(null);
   const pickedUrl = useObjectUrl(draft.file);
   const shownUrl = draft.removed ? null : pickedUrl ?? currentUrl;
   const hasChange = !!draft.file || draft.removed;
@@ -104,14 +109,24 @@ const ImageField: React.FC<ImageFieldProps> = ({
     const problem = validateImageFile(file);
     if (problem) { onError(problem); return; }
     onError(null);
-    onChange({ file, removed: false });
+    setCropFile(file);
+    onCropOpenChange(true);
+  };
+
+  const closeCropper = () => { setCropFile(null); onCropOpenChange(false); };
+
+  const handleCropped = (blob: Blob, previewUrl: string) => {
+    URL.revokeObjectURL(previewUrl); // the field builds its own preview URL from the File
+    const name = croppedFileName(cropFile?.name ?? 'image', blob.type, variant);
+    onChange({ file: new File([blob], name, { type: blob.type }), removed: false });
+    closeCropper();
   };
 
   return (
     <div>
       <p className={labelCls}>{title}</p>
       <div className="flex flex-col sm:flex-row gap-4">
-        {/* Square preview (crop-free: the full picture is kept, only displayed in a square frame) */}
+        {/* Square preview of the cropped result */}
         {variant === 'avatar' ? (
           <div className="flex items-end gap-3">
             <button
@@ -204,6 +219,59 @@ const ImageField: React.FC<ImageFieldProps> = ({
         </div>
       </div>
       <input ref={inputRef} type="file" accept={IMAGE_ACCEPT} className="hidden" onChange={handleFile} />
+      {cropFile && (
+        <ImageCropDialog
+          file={cropFile}
+          aspect={variant === 'avatar' ? 1 : 3}
+          outputWidth={OUTPUT_PRESETS[variant].w}
+          outputHeight={OUTPUT_PRESETS[variant].h}
+          shape={variant === 'avatar' ? 'round' : 'rect'}
+          title={variant === 'avatar' ? 'Crop your avatar' : 'Crop your banner'}
+          onConfirm={handleCropped}
+          onCancel={closeCropper}
+        />
+      )}
+    </div>
+  );
+};
+
+// ------------------------------------------------------------ MASKED EMAIL
+
+const EMAIL_AUTOHIDE_MS = 30_000;
+
+/** Own email, masked by default so it is never left on screen (streamers). Visible only to its owner. */
+const MaskedEmail: React.FC<{ email: string }> = ({ email }) => {
+  const [revealed, setRevealed] = useState(false);
+  useEffect(() => {
+    if (!revealed) return;
+    const t = setTimeout(() => setRevealed(false), EMAIL_AUTOHIDE_MS);
+    return () => clearTimeout(t);
+  }, [revealed]);
+
+  return (
+    <div>
+      <label htmlFor="us-email" className={labelCls}>Email</label>
+      <div className="flex items-stretch gap-2">
+        <input
+          id="us-email"
+          value={revealed ? email : maskEmail(email)}
+          readOnly
+          autoComplete="off"
+          spellCheck={false}
+          className={`${inputCls} opacity-80 cursor-default min-w-0`}
+        />
+        <button
+          type="button"
+          onClick={() => setRevealed(r => !r)}
+          aria-pressed={revealed}
+          aria-label={revealed ? 'Hide email' : 'Reveal email'}
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium border border-border text-muted-foreground hover:text-primary hover:border-primary/50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          {revealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+          {revealed ? 'Hide' : 'Reveal'}
+        </button>
+      </div>
+      <p className="mt-1.5 text-xs text-muted-foreground">Only you can see this. It is hidden again after 30 seconds.</p>
     </div>
   );
 };
@@ -223,6 +291,7 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const [cropOpen, setCropOpen] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
 
   const patchDraft = useCallback((p: Partial<Draft>) => setDraft(d => ({ ...d, ...p })), []);
@@ -234,6 +303,7 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
     setDraft(draftFromProfile(profile, user?.username ?? ''));
     setFormError(null);
     setConfirmDiscard(false);
+    setCropOpen(false);
     setTab('profile');
     requestAnimationFrame(() => dialogRef.current?.focus());
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -263,10 +333,11 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') requestClose(); };
+    // While the crop dialog is open, Esc only closes the cropper.
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !cropOpen && !e.defaultPrevented) requestClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, requestClose]);
+  }, [open, requestClose, cropOpen]);
 
   if (!open) return null;
 
@@ -473,11 +544,12 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
                 <ImageField
                   variant="avatar"
                   title="Avatar"
-                  help="PNG, JPEG, WebP or GIF, up to 5 MB. A square image works best; it is never cropped, only displayed in a circle."
+                  help="PNG, JPEG, WebP or GIF, up to 5 MB. You will crop it to a square (shown as a circle) before saving."
                   currentUrl={profile.avatar_url}
                   draft={draft.avatar}
                   onChange={avatar => patchDraft({ avatar })}
                   onError={setFormError}
+                  onCropOpenChange={setCropOpen}
                   fallbackLabel={getInitials(shownName)}
                   fallbackColor={fallbackColor}
                 />
@@ -485,11 +557,12 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
                 <ImageField
                   variant="banner"
                   title="Banner"
-                  help="PNG, JPEG, WebP or GIF, up to 5 MB. Wide images (3:1) look best."
+                  help="PNG, JPEG, WebP or GIF, up to 5 MB. You will crop it to a wide 3:1 banner before saving."
                   currentUrl={profile.banner_url}
                   draft={draft.banner}
                   onChange={banner => patchDraft({ banner })}
                   onError={setFormError}
+                  onCropOpenChange={setCropOpen}
                   fallbackLabel=""
                   fallbackColor={fallbackColor}
                 />
@@ -612,8 +685,7 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
                 </header>
 
                 <div>
-                  <label htmlFor="us-email" className={labelCls}>Email</label>
-                  <input id="us-email" value={user?.email ?? ''} readOnly className={`${inputCls} opacity-70 cursor-not-allowed`} />
+                  <MaskedEmail email={user?.email ?? ''} />
                 </div>
 
                 <div>

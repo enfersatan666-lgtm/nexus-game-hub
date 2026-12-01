@@ -10,6 +10,8 @@ import { useAuth, uploadPublicImage, removePublicImage } from '@/contexts/AuthCo
 import { useApp } from '@/contexts/AppContext';
 import { useMembers, canChangeRole, canKick, assignableRoles, ROLE_BADGE_CLASSES } from '@/hooks/useMembers';
 import { friendlyError, validateImageFile, IMAGE_ACCEPT } from '@/lib/errors';
+import { OUTPUT_PRESETS, croppedFileName } from '@/lib/imageCrop';
+import ImageCropDialog from '@/components/imageCrop/ImageCropDialog';
 import { getInitials, getAvatarColor } from '@/data/mockData';
 import { useRoles } from '@/hooks/useRoles';
 import RolesTab from '@/components/roles/RolesTab';
@@ -90,6 +92,7 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
   const [name, setName] = useState('');
   const [iconFile, setIconFile] = useState<File | null>(null);
   const [iconRemoved, setIconRemoved] = useState(false);
+  const [cropFile, setCropFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -123,6 +126,7 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
     setName(s?.name ?? '');
     setIconFile(null);
     setIconRemoved(false);
+    setCropFile(null);
     setFormError(null);
     setConfirmDiscard(false);
   }, []);
@@ -178,10 +182,10 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') requestClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !cropFile && !e.defaultPrevented) requestClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, requestClose]);
+  }, [open, requestClose, cropFile]);
 
   if (!open) return null;
 
@@ -194,8 +198,15 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
     const problem = validateImageFile(file);
     if (problem) { setFormError(problem); return; }
     setFormError(null);
-    setIconFile(file);
+    setCropFile(file); // crop first; the icon draft is set when the cropper is applied
+  };
+
+  const handleIconCropped = (blob: Blob, previewUrl: string) => {
+    URL.revokeObjectURL(previewUrl); // the draft builds its own preview URL from the File
+    const name = croppedFileName(cropFile?.name ?? 'icon', blob.type, 'icon');
+    setIconFile(new File([blob], name, { type: blob.type }));
     setIconRemoved(false);
+    setCropFile(null);
   };
 
   const handleSaveOverview = async () => {
@@ -427,7 +438,7 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
                       )}
                     </button>
                     <div className="space-y-2 min-w-0">
-                      <p className="text-xs text-muted-foreground">PNG, JPEG, WebP or GIF, up to 5 MB. Square images look best.</p>
+                      <p className="text-xs text-muted-foreground">PNG, JPEG, WebP or GIF, up to 5 MB. You will crop it to a square before saving.</p>
                       {canEditServer && (
                         <div className="flex flex-wrap gap-2">
                           <button
@@ -461,6 +472,18 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
                     </div>
                   </div>
                   <input ref={iconInputRef} type="file" accept={IMAGE_ACCEPT} className="hidden" onChange={handleIconPick} />
+                  {cropFile && (
+                    <ImageCropDialog
+                      file={cropFile}
+                      aspect={1}
+                      outputWidth={OUTPUT_PRESETS.serverIcon.w}
+                      outputHeight={OUTPUT_PRESETS.serverIcon.h}
+                      shape="rect"
+                      title="Crop server icon"
+                      onConfirm={handleIconCropped}
+                      onCancel={() => setCropFile(null)}
+                    />
+                  )}
                 </div>
 
                 <div>

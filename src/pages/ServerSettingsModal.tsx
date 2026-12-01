@@ -1,28 +1,69 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  X, Settings, Hash, Users, Link2, Trash2, Save, Camera, Copy, Check, AlertTriangle,
-  Shield, Smile, Sticker, Lock, FileText, UserX, Plug, FolderPlus, Rocket, Volume2,
+  X, Settings, Users, Link2, Trash2, Camera, Copy, Check, AlertTriangle, Undo2, Loader2, AlertCircle,
+  Plus, Search, UserMinus,
 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
-import { useAuth } from '@/contexts/AuthContext';
-import { useApp } from '@/contexts/AppContext';
-import { useChannels } from '@/hooks/useChannels';
-import { useServers } from '@/hooks/useServers';
-import { getInitials, getAvatarColor } from '@/data/mockData';
 import { toast } from 'sonner';
-import { format } from 'date-fns';
-import { useMembers, canChangeRole, canKick, assignableRoles, ROLE_LABELS, ROLE_BADGE_CLASSES } from '@/hooks/useMembers';
-import type { MemberRole } from '@/types/database';
+import { format, formatDistanceToNowStrict } from 'date-fns';
+import { supabase } from '@/lib/supabase';
+import { useAuth, uploadPublicImage, removePublicImage } from '@/contexts/AuthContext';
+import { useApp } from '@/contexts/AppContext';
+import { useMembers, canChangeRole, canKick, assignableRoles, ROLE_BADGE_CLASSES } from '@/hooks/useMembers';
+import { friendlyError, validateImageFile, IMAGE_ACCEPT } from '@/lib/errors';
+import { getInitials, getAvatarColor } from '@/data/mockData';
+import type { MemberRole, ServerInvite, ServerRow } from '@/types/database';
 
-type Tab =
-  | 'overview' | 'emoji' | 'stickers' | 'soundboard'
-  | 'members' | 'roles' | 'invites' | 'access'
-  | 'integrations' | 'security' | 'audit' | 'bans'
-  | 'automod' | 'community' | 'template' | 'delete';
+type Tab = 'overview' | 'members' | 'invites' | 'delete';
 
-interface SidebarSection {
-  header?: string;
-  items: { id: Tab; label: string; icon: React.ReactNode; danger?: boolean }[];
+const ROLE_NAMES: Record<MemberRole, string> = {
+  owner: 'Owner',
+  admin: 'Admin',
+  moderator: 'Moderator',
+  member: 'Member',
+};
+
+const ROLE_DESCRIPTIONS: Record<MemberRole, string> = {
+  owner: 'Full control of the server. Cannot be changed or removed.',
+  admin: 'Manages the server, invites and lower roles, and can remove members.',
+  moderator: 'Creates invites, deletes messages and removes regular members.',
+  member: 'Can read and write in channels.',
+};
+
+const EXPIRY_OPTIONS: { label: string; ms: number }[] = [
+  { label: '30 minutes', ms: 30 * 60 * 1000 },
+  { label: '1 hour', ms: 60 * 60 * 1000 },
+  { label: '6 hours', ms: 6 * 60 * 60 * 1000 },
+  { label: '12 hours', ms: 12 * 60 * 60 * 1000 },
+  { label: '1 day', ms: 24 * 60 * 60 * 1000 },
+  { label: '7 days', ms: 7 * 24 * 60 * 60 * 1000 },
+  { label: 'Never', ms: 0 },
+];
+
+const MAX_USES_OPTIONS = [0, 1, 5, 10, 25, 50, 100];
+
+const inputCls =
+  'w-full bg-nexus-darkest border border-border rounded-md px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/60 ' +
+  'focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/60 transition-colors disabled:opacity-60 disabled:cursor-not-allowed';
+const labelCls = 'block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5';
+
+function useObjectUrl(file: File | null): string | null {
+  const url = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+  return url;
+}
+
+function generateInviteCode(): string {
+  const alphabet = 'abcdefghijkmnpqrstuvwxyz23456789'; // 32 chars: no ambiguous 0/o/1/l
+  return Array.from(crypto.getRandomValues(new Uint8Array(10)), n => alphabet[n % 32]).join('');
+}
+
+const inviteUrl = (code: string) => `${window.location.origin}/invite/${code}`;
+
+type InviteState = 'active' | 'expired' | 'exhausted';
+function inviteState(inv: ServerInvite): InviteState {
+  if (inv.expires_at && new Date(inv.expires_at).getTime() <= Date.now()) return 'expired';
+  if (inv.max_uses !== null && inv.uses >= inv.max_uses) return 'exhausted';
+  return 'active';
 }
 
 interface ServerSettingsModalProps {
@@ -31,563 +72,695 @@ interface ServerSettingsModalProps {
   serverId: string;
 }
 
-interface InviteRow {
-  id: string;
-  server_id: string;
-  code: string;
-  creator_id: string;
-  expires_at: string | null;
-  max_uses: number | null;
-  uses: number;
-  created_at: string;
-}
-
 const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose, serverId }) => {
   const { user } = useAuth();
-  const { setSelectedServer } = useApp();
-  const { channels, deleteChannel } = useChannels(serverId);
-  const { deleteServer, servers } = useServers();
-  const server = servers.find(s => s.id === serverId);
+  const { setSelectedServer, notifyServersChanged } = useApp();
+  const { members, loading: membersLoading, myRole, changeRole, kickMember } = useMembers(open ? serverId : null);
 
   const [tab, setTab] = useState<Tab>('overview');
-  const [serverName, setServerName] = useState('');
+  const [server, setServer] = useState<ServerRow | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
+
+  // Overview draft
+  const [name, setName] = useState('');
+  const [iconFile, setIconFile] = useState<File | null>(null);
+  const [iconRemoved, setIconRemoved] = useState(false);
   const [saving, setSaving] = useState(false);
-  const { members, myRole, changeRole, kickMember } = useMembers(open ? serverId : null);
-  const [invites, setInvites] = useState<InviteRow[]>([]);
-  const [deleteConfirm, setDeleteConfirm] = useState('');
-  const [channelDeleteConfirm, setChannelDeleteConfirm] = useState<string | null>(null);
-  const [channelDeleteInput, setChannelDeleteInput] = useState('');
-  const [showCreateInvite, setShowCreateInvite] = useState(false);
-  const [inviteExpiry, setInviteExpiry] = useState<string>('86400000');
-  const [inviteMaxUses, setInviteMaxUses] = useState<string>('0');
-  const [copiedInvite, setCopiedInvite] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const iconInputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const iconPreview = useObjectUrl(iconFile);
 
-  const isOwner = server?.owner_id === user?.id;
+  // Members
+  const [memberQuery, setMemberQuery] = useState('');
+  const [kickTarget, setKickTarget] = useState<string | null>(null);
 
-  const sidebarSections: SidebarSection[] = [
-    {
-      header: server?.name?.toUpperCase() ?? 'SERVER',
-      items: [
-        { id: 'overview', label: 'Profil du serveur', icon: <Settings className="w-4 h-4" /> },
-      ],
-    },
-    {
-      header: 'EXPRESSION',
-      items: [
-        { id: 'emoji', label: 'Emoji', icon: <Smile className="w-4 h-4" /> },
-        { id: 'stickers', label: 'Autocollants', icon: <Sticker className="w-4 h-4" /> },
-        { id: 'soundboard', label: 'Soundboard', icon: <Volume2 className="w-4 h-4" /> },
-      ],
-    },
-    {
-      header: 'PERSONNES',
-      items: [
-        { id: 'members', label: 'Membres', icon: <Users className="w-4 h-4" /> },
-        { id: 'roles', label: 'Rôles', icon: <Shield className="w-4 h-4" /> },
-        { id: 'invites', label: 'Invitations', icon: <Link2 className="w-4 h-4" /> },
-        { id: 'access', label: 'Accès', icon: <Lock className="w-4 h-4" /> },
-      ],
-    },
-    {
-      header: 'APPLICATIONS',
-      items: [
-        { id: 'integrations', label: 'Intégrations', icon: <Plug className="w-4 h-4" /> },
-      ],
-    },
-    {
-      header: 'MODÉRATION',
-      items: [
-        { id: 'security', label: 'Configuration de Sécurité', icon: <Lock className="w-4 h-4" /> },
-        { id: 'audit', label: 'Logs du serveur', icon: <FileText className="w-4 h-4" /> },
-        { id: 'bans', label: 'Bannissements', icon: <UserX className="w-4 h-4" /> },
-        { id: 'automod', label: 'AutoMod', icon: <Shield className="w-4 h-4" /> },
-      ],
-    },
-    {
-      items: [
-        { id: 'community', label: 'Activer la communauté', icon: <Users className="w-4 h-4" /> },
-        { id: 'template', label: 'Modèle de serveur', icon: <Copy className="w-4 h-4" /> },
-      ],
-    },
-    {
-      items: [
-        { id: 'delete', label: 'Supprimer le serveur', icon: <Trash2 className="w-4 h-4" />, danger: true },
-      ],
-    },
-  ];
+  // Invites
+  const [invites, setInvites] = useState<ServerInvite[]>([]);
+  const [invitesLoading, setInvitesLoading] = useState(false);
+  const [invitesError, setInvitesError] = useState<string | null>(null);
+  const [expiryMs, setExpiryMs] = useState<number>(EXPIRY_OPTIONS[4].ms);
+  const [maxUses, setMaxUses] = useState<number>(0);
+  const [creatingInvite, setCreatingInvite] = useState(false);
+  const [revokeTarget, setRevokeTarget] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
-  useEffect(() => { if (server) setServerName(server.name); }, [server]);
+  // Delete
+  const [deleteInput, setDeleteInput] = useState('');
+  const [deleting, setDeleting] = useState(false);
+
+  const isOwner = !!server && server.owner_id === user?.id;
+  const canEditServer = myRole === 'owner' || myRole === 'admin';
+  const canManageInvites = myRole === 'owner' || myRole === 'admin' || myRole === 'moderator';
+
+  const resetOverviewDraft = useCallback((s: ServerRow | null) => {
+    setName(s?.name ?? '');
+    setIconFile(null);
+    setIconRemoved(false);
+    setFormError(null);
+    setConfirmDiscard(false);
+  }, []);
+
+  // Load the server row each time the modal opens (the list in useServers can be stale).
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setTab('overview');
+    setServerError(null);
+    setDeleteInput('');
+    setKickTarget(null);
+    setRevokeTarget(null);
+    setMemberQuery('');
+    (async () => {
+      const { data, error } = await supabase.from('servers').select('*').eq('id', serverId).maybeSingle();
+      if (cancelled) return;
+      if (error || !data) {
+        setServerError(error ? friendlyError(error) : 'This server could not be found or you no longer have access to it.');
+        return;
+      }
+      setServer(data as ServerRow);
+      resetOverviewDraft(data as ServerRow);
+    })();
+    requestAnimationFrame(() => dialogRef.current?.focus());
+    return () => { cancelled = true; };
+  }, [open, serverId, resetOverviewDraft]);
 
   const fetchInvites = useCallback(async () => {
-    const { data } = await supabase
+    setInvitesLoading(true);
+    setInvitesError(null);
+    const { data, error } = await supabase
       .from('server_invites')
       .select('*')
       .eq('server_id', serverId)
       .order('created_at', { ascending: false });
-    setInvites((data ?? []) as InviteRow[]);
+    if (error) setInvitesError(friendlyError(error));
+    else setInvites((data ?? []) as ServerInvite[]);
+    setInvitesLoading(false);
   }, [serverId]);
 
   useEffect(() => {
-    if (!open) return;
-    fetchInvites();
-  }, [open, fetchInvites]);
+    if (open && tab === 'invites' && canManageInvites) fetchInvites();
+  }, [open, tab, canManageInvites, fetchInvites]);
 
-  if (!open || !server) return null;
+  const dirty = !!server && (name.trim() !== server.name || !!iconFile || iconRemoved);
+
+  const requestClose = useCallback(() => {
+    if (saving || deleting) return;
+    if (dirty) { setConfirmDiscard(true); return; }
+    onClose();
+  }, [dirty, saving, deleting, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') requestClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, requestClose]);
+
+  if (!open) return null;
+
+  // ---------------------------------------------------------- handlers
+
+  const handleIconPick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const problem = validateImageFile(file);
+    if (problem) { setFormError(problem); return; }
+    setFormError(null);
+    setIconFile(file);
+    setIconRemoved(false);
+  };
 
   const handleSaveOverview = async () => {
+    if (!server || !user || !dirty || saving) return;
+    const trimmed = name.trim();
+    if (trimmed.length < 1 || trimmed.length > 100) {
+      setFormError('Server name must be between 1 and 100 characters.');
+      return;
+    }
     setSaving(true);
+    setFormError(null);
+    setConfirmDiscard(false);
     try {
-      const { error } = await supabase.from('servers').update({ name: serverName.trim() }).eq('id', serverId);
+      const patch: { name?: string; icon_url?: string | null } = {};
+      if (trimmed !== server.name) patch.name = trimmed;
+      if (iconFile) {
+        try { patch.icon_url = await uploadPublicImage(user.id, `server-${serverId}`, iconFile); }
+        catch (e) { throw new Error('Icon upload failed. ' + friendlyError(e)); }
+      } else if (iconRemoved) {
+        patch.icon_url = null;
+      }
+      const { data, error } = await supabase.from('servers').update(patch).eq('id', serverId).select('*').maybeSingle();
       if (error) throw error;
-      toast.success('Modifications enregistrées !');
-    } catch { toast.error('Échec de la mise à jour'); }
-    finally { setSaving(false); }
+      if (!data) throw new Error('You do not have permission to edit this server.');
+      if (iconRemoved && !iconFile) void removePublicImage(user.id, `server-${serverId}`);
+      setServer(data as ServerRow);
+      resetOverviewDraft(data as ServerRow);
+      notifyServersChanged();
+      toast.success('Server updated');
+    } catch (err) {
+      const msg = friendlyError(err);
+      setFormError(msg);
+      toast.error(msg);
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleDeleteChannel = async (channelId: string) => {
-    await deleteChannel(channelId);
-    setChannelDeleteConfirm(null);
-    setChannelDeleteInput('');
-    toast.success('Salon supprimé');
-  };
+  const handleCancelOverview = () => resetOverviewDraft(server);
 
   const handleCreateInvite = async () => {
-    const code = Array.from(crypto.getRandomValues(new Uint8Array(10)), (n) => 'abcdefghijkmnpqrstuvwxyz23456789'[n % 32]).join('');
-    const expiresMs = parseInt(inviteExpiry);
-    const expiresAt = expiresMs === 0 ? null : new Date(Date.now() + expiresMs).toISOString();
-    const maxUses = parseInt(inviteMaxUses);
+    if (!user || creatingInvite) return;
+    setCreatingInvite(true);
     try {
-      const { error } = await supabase.from('server_invites').insert({
-        server_id: serverId, code, creator_id: user!.id,
-        expires_at: expiresAt, max_uses: maxUses || null, uses: 0,
-      });
+      const code = generateInviteCode();
+      const { data, error } = await supabase
+        .from('server_invites')
+        .insert({
+          server_id: serverId,
+          code,
+          creator_id: user.id,
+          expires_at: expiryMs === 0 ? null : new Date(Date.now() + expiryMs).toISOString(),
+          max_uses: maxUses === 0 ? null : maxUses,
+          uses: 0,
+        })
+        .select('*')
+        .single();
       if (error) throw error;
-      const url = `${window.location.origin}/invite/${code}`;
-      await navigator.clipboard.writeText(url);
-      setCopiedInvite(code);
-      setTimeout(() => setCopiedInvite(null), 2000);
-      toast.success('Lien d\'invitation copié !');
-      setShowCreateInvite(false);
-      fetchInvites();
-    } catch { toast.error('Échec de la création'); }
+      setInvites(prev => [data as ServerInvite, ...prev]);
+      await copyLink(code, true);
+    } catch (err) {
+      toast.error('Could not create the invite. ' + friendlyError(err));
+    } finally {
+      setCreatingInvite(false);
+    }
   };
 
-  const handleRevokeInvite = async (inviteId: string) => {
+  async function copyLink(code: string, created = false) {
     try {
-      await supabase.from('server_invites').delete().eq('id', inviteId);
-      toast.success('Invitation révoquée');
-      fetchInvites();
-    } catch { toast.error('Erreur'); }
+      await navigator.clipboard.writeText(inviteUrl(code));
+      setCopiedCode(code);
+      setTimeout(() => setCopiedCode(c => (c === code ? null : c)), 2000);
+      toast.success(created ? 'Invite created and link copied' : 'Invite link copied');
+    } catch {
+      toast.error(created ? 'Invite created, but the link could not be copied automatically.' : 'Could not copy the link.');
+    }
+  }
+
+  const handleRevokeInvite = async (id: string) => {
+    const { data, error } = await supabase.from('server_invites').delete().eq('id', id).select('id');
+    setRevokeTarget(null);
+    if (error || !data?.length) {
+      toast.error('Could not revoke the invite. ' + (error ? friendlyError(error) : 'Permission denied.'));
+      return;
+    }
+    setInvites(prev => prev.filter(i => i.id !== id));
+    toast.success('Invite revoked');
+  };
+
+  const handleKick = async (memberId: string) => {
+    setKickTarget(null);
+    await kickMember(memberId);
   };
 
   const handleDeleteServer = async () => {
-    if (deleteConfirm !== server.name) return;
-    await deleteServer(serverId);
-    toast.success('Serveur supprimé');
-    setSelectedServer(null);
-    onClose();
+    if (!server || !isOwner || deleteInput !== server.name || deleting) return;
+    setDeleting(true);
+    try {
+      const { data, error } = await supabase.from('servers').delete().eq('id', serverId).select('id');
+      if (error) throw error;
+      if (!data?.length) throw new Error('Only the server owner can delete this server.');
+      toast.success(`"${server.name}" was deleted`);
+      notifyServersChanged();
+      setSelectedServer(null);
+      onClose();
+    } catch (err) {
+      toast.error('Could not delete the server. ' + friendlyError(err));
+      setDeleting(false);
+    }
   };
 
-  const copyInviteLink = async (code: string) => {
-    const url = `${window.location.origin}/invite/${code}`;
-    await navigator.clipboard.writeText(url);
-    setCopiedInvite(code);
-    setTimeout(() => setCopiedInvite(null), 2000);
-    toast.success('Copié !');
-  };
+  // ---------------------------------------------------------- render
 
-  // Placeholder content for unimplemented tabs
-  const PlaceholderTab: React.FC<{ title: string }> = ({ title }) => (
-    <div className="flex flex-col items-center justify-center py-20 text-center">
-      <div className="w-16 h-16 rounded-full bg-nexus-light/20 flex items-center justify-center mb-4">
-        <Settings className="w-8 h-8 text-muted-foreground/30" />
-      </div>
-      <h3 className="text-lg font-semibold text-foreground mb-1">{title}</h3>
-      <p className="text-sm text-muted-foreground">Bientôt disponible</p>
-    </div>
-  );
+  const iconUrl = iconRemoved ? null : iconPreview ?? server?.icon_url ?? null;
+  const shownName = name.trim() || server?.name || 'Server';
+
+  const tabs: { id: Tab; label: string; icon: React.ReactNode; danger?: boolean }[] = [
+    { id: 'overview', label: 'Overview', icon: <Settings className="w-4 h-4" /> },
+    { id: 'members', label: 'Members & roles', icon: <Users className="w-4 h-4" /> },
+    { id: 'invites', label: 'Invites', icon: <Link2 className="w-4 h-4" /> },
+    ...(isOwner ? [{ id: 'delete' as Tab, label: 'Delete server', icon: <Trash2 className="w-4 h-4" />, danger: true }] : []),
+  ];
+
+  const filteredMembers = members.filter(m => {
+    const q = memberQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (m.profiles?.username ?? '').toLowerCase().includes(q);
+  });
 
   return (
-    <div className="fixed inset-0 z-50 flex">
-      {/* Full-screen overlay */}
-      <div className="absolute inset-0 bg-black/85" onClick={onClose} />
-
-      <div className="relative z-10 flex w-full h-full">
+    <div className="fixed inset-0 z-50 flex items-center justify-center sm:p-4">
+      <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={requestClose} aria-hidden />
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="server-settings-title"
+        tabIndex={-1}
+        className="relative z-10 w-full max-w-4xl h-full sm:h-[85vh] bg-nexus-darker sm:border border-border sm:rounded-xl flex flex-col md:flex-row overflow-hidden shadow-[0_0_0_1px_hsl(var(--primary)/0.15),0_0_40px_hsl(var(--primary)/0.12)] focus:outline-none"
+      >
         {/* Sidebar */}
-        <div className="w-[218px] flex-shrink-0 bg-nexus-darker overflow-y-auto py-6 flex flex-col ml-auto">
-          {sidebarSections.map((section, si) => (
-            <div key={si} className="mb-1">
-              {section.header && (
-                <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground px-4 pt-3 pb-1">
-                  {section.header}
-                </p>
-              )}
-              {section.items.map(item => (
-                <button
-                  key={item.id}
-                  onClick={() => setTab(item.id)}
-                  className={`flex items-center gap-2.5 w-full px-4 py-1.5 text-[14px] transition-colors text-left rounded-sm mx-1 ${
-                    tab === item.id
-                      ? item.danger
-                        ? 'bg-destructive/20 text-destructive font-medium'
-                        : 'bg-nexus-light/40 text-foreground font-medium'
-                      : item.danger
-                        ? 'text-destructive/70 hover:bg-destructive/10 hover:text-destructive'
-                        : 'text-muted-foreground hover:bg-nexus-light/20 hover:text-foreground'
-                  }`}
-                >
-                  {item.icon}
-                  <span className="truncate">{item.label}</span>
-                </button>
-              ))}
-              {si < sidebarSections.length - 1 && (
-                <div className="h-px bg-border/30 mx-3 my-1" />
-              )}
-            </div>
-          ))}
-        </div>
+        <nav aria-label="Server settings" className="md:w-60 flex-shrink-0 bg-nexus-darkest border-b md:border-b-0 md:border-r border-border p-2 md:py-6 flex md:flex-col gap-1 overflow-x-auto">
+          <div className="hidden md:block px-3 mb-2">
+            <h2 id="server-settings-title" className="text-[10px] font-semibold uppercase tracking-widest text-primary">Server settings</h2>
+            <p className="text-sm font-semibold text-foreground truncate mt-0.5">{server?.name ?? '...'}</p>
+            {myRole && <p className="text-[11px] text-muted-foreground">Your role: {ROLE_NAMES[myRole]}</p>}
+          </div>
+          <div role="tablist" aria-orientation="vertical" className="flex md:flex-col gap-1">
+            {tabs.map(t => (
+              <button
+                key={t.id}
+                role="tab"
+                id={`stab-${t.id}`}
+                aria-selected={tab === t.id}
+                aria-controls={`spanel-${t.id}`}
+                onClick={() => setTab(t.id)}
+                className={`flex items-center gap-2.5 px-3 py-2 rounded-md text-sm text-left whitespace-nowrap transition-colors border-l-2 ${
+                  tab === t.id
+                    ? t.danger
+                      ? 'bg-nexus-red/10 text-nexus-red border-nexus-red font-medium'
+                      : 'bg-primary/10 text-primary border-primary font-medium'
+                    : t.danger
+                      ? 'border-transparent text-nexus-red/80 hover:bg-nexus-red/10'
+                      : 'border-transparent text-muted-foreground hover:bg-nexus-light/20 hover:text-foreground'
+                }`}
+              >
+                {t.icon}
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </nav>
 
         {/* Content */}
-        <div className="flex-1 max-w-[740px] overflow-y-auto px-10 py-8 bg-background">
-          {/* Close button */}
-          <div className="fixed top-4 right-4 flex items-center gap-2 z-20">
-            <button
-              onClick={onClose}
-              className="w-9 h-9 rounded-full border-2 border-muted-foreground/40 flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-foreground/60 transition-colors"
-            >
-              <X className="w-5 h-5" />
-            </button>
-            <span className="text-[13px] text-muted-foreground font-medium">ESC</span>
-          </div>
+        <div className="flex-1 min-w-0 flex flex-col relative">
+          <button
+            onClick={requestClose}
+            aria-label="Close settings"
+            className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/60 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
 
-          {/* Overview / Profil du serveur */}
-          {tab === 'overview' && (
-            <div>
-              <h2 className="text-xl font-bold text-foreground mb-1">Profil du serveur</h2>
-              <p className="text-sm text-muted-foreground mb-8">
-                Personnalise la façon dont ton serveur apparaît dans les liens d'invitation.
-              </p>
-
-              <div className="flex gap-8">
-                {/* Left: form */}
-                <div className="flex-1 space-y-6">
-                  {/* Server Name */}
-                  <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-2">
-                      Nom
-                    </label>
-                    <input
-                      value={serverName}
-                      onChange={e => setServerName(e.target.value.slice(0, 100))}
-                      disabled={!isOwner}
-                      className="w-full bg-nexus-darkest border border-border rounded px-3 py-2.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50 disabled:opacity-50"
-                    />
-                    <p className="text-[11px] text-muted-foreground mt-1 text-right">{serverName.length}/100</p>
-                  </div>
-
-                  {/* Server Icon */}
-                  <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-2">
-                      Icône
-                    </label>
-                    <p className="text-xs text-muted-foreground mb-3">
-                      Nous recommandons une taille d'image d'au moins 512 × 512.
-                    </p>
-                    <button className="px-4 py-2 bg-primary text-primary-foreground rounded text-sm font-medium hover:bg-primary/90 transition-colors">
-                      Changer l'icône du serveur
-                    </button>
-                  </div>
-
-                  {/* Banner color picker */}
-                  <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-2">
-                      Bannière
-                    </label>
-                    <div className="grid grid-cols-5 gap-2">
-                      {[
-                        'hsl(220, 8%, 40%)', 'hsl(340, 60%, 55%)', 'hsl(0, 70%, 50%)',
-                        'hsl(30, 90%, 50%)', 'hsl(50, 90%, 55%)',
-                        'hsl(270, 60%, 55%)', 'hsl(225, 70%, 55%)', 'hsl(185, 70%, 50%)',
-                        'hsl(140, 50%, 45%)', 'hsl(220, 8%, 25%)',
-                      ].map((color, i) => (
-                        <div
-                          key={i}
-                          className="h-12 rounded-lg cursor-pointer border-2 border-transparent hover:border-foreground/40 transition-colors"
-                          style={{ background: color }}
-                        />
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Description */}
-                  <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-2">
-                      Description
-                    </label>
-                    <textarea
-                      placeholder="Comment ton serveur a-t-il commencé ? Pourquoi les gens devraient-ils rejoindre ?"
-                      rows={4}
-                      className="w-full bg-nexus-darkest border border-border rounded px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:ring-2 focus:ring-primary/50 resize-none"
-                    />
-                  </div>
-
-                  {isOwner && (
-                    <button
-                      onClick={handleSaveOverview}
-                      disabled={saving || serverName.trim() === server.name}
-                      className="px-4 py-2 bg-nexus-green text-white rounded text-sm font-medium hover:bg-nexus-green/90 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-                    >
-                      {saving ? 'Enregistrement…' : 'Enregistrer les modifications'}
-                    </button>
-                  )}
-                </div>
-
-                {/* Right: preview card */}
-                <div className="w-[200px] flex-shrink-0">
-                  <div className="bg-nexus-darker rounded-lg overflow-hidden border border-border/50">
-                    <div className="h-16 bg-gradient-to-r from-primary/60 to-nexus-neon/40" />
-                    <div className="px-3 pb-3 -mt-5">
-                      <div
-                        className="w-12 h-12 rounded-full border-4 border-nexus-darker flex items-center justify-center text-sm font-bold text-primary-foreground"
-                        style={{ background: getAvatarColor(serverId) }}
-                      >
-                        {server.icon_url ? (
-                          <img src={server.icon_url} alt="" className="w-full h-full rounded-full object-cover" />
-                        ) : getInitials(server.name)}
-                      </div>
-                      <p className="font-bold text-sm text-foreground mt-1">{serverName || server.name}</p>
-                      <p className="text-[10px] text-muted-foreground mt-0.5">
-                        ● {members.length} membre{members.length !== 1 ? 's' : ''}
-                      </p>
-                    </div>
-                  </div>
-                </div>
+          <div className="flex-1 overflow-y-auto p-5 sm:p-8">
+            {serverError && (
+              <div className="flex items-start gap-2 text-sm text-nexus-red" role="alert">
+                <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" /> {serverError}
               </div>
-            </div>
-          )}
+            )}
+            {!server && !serverError && (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+                <Loader2 className="w-4 h-4 animate-spin" /> Loading server...
+              </div>
+            )}
 
-          {/* Members */}
-          {tab === 'members' && (
-            <div>
-              <h2 className="text-xl font-bold text-foreground mb-1">Membres</h2>
-              <p className="text-sm text-muted-foreground mb-6">{members.length} membre{members.length !== 1 ? 's' : ''}</p>
-              <div className="space-y-1">
-                {members.map(m => {
-                  const isSelf = m.user_id === user?.id;
-                  const roleChoices = !isSelf && canChangeRole(myRole, m.role)
-                    ? assignableRoles(myRole) : [];
-                  return (
-                    <div key={m.id} className="flex items-center gap-3 p-3 rounded-lg hover:bg-nexus-light/10 transition-colors">
-                      <div className="relative flex-shrink-0">
-                        {m.profiles?.avatar_url ? (
-                          <img src={m.profiles.avatar_url} alt="" className="w-9 h-9 rounded-full object-cover" />
-                        ) : (
-                          <div className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-primary-foreground" style={{ background: getAvatarColor(m.user_id) }}>
-                            {getInitials(m.profiles?.username ?? '?')}
-                          </div>
-                        )}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-foreground">
-                          {m.profiles?.username ?? 'Inconnu'}
-                          <span className="text-muted-foreground text-xs ml-1">#{m.profiles?.discriminator ?? '0000'}</span>
-                        </p>
-                        <p className="text-[10px] text-muted-foreground">Rejoint {format(new Date(m.joined_at), 'dd MMM yyyy')}</p>
-                      </div>
-                      {roleChoices.length > 0 ? (
-                        <select
-                          value={m.role}
-                          onChange={e => changeRole(m.id, e.target.value as MemberRole)}
-                          className="bg-nexus-darkest border border-border/50 rounded-md px-2 py-1 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary/50"
-                        >
-                          {[m.role, ...roleChoices.filter(r => r !== m.role)].map(r => (
-                            <option key={r} value={r}>{ROLE_LABELS[r]}</option>
-                          ))}
-                        </select>
+            {/* ------------------------------------------------ OVERVIEW */}
+            {server && tab === 'overview' && (
+              <section role="tabpanel" id="spanel-overview" aria-labelledby="stab-overview" className="space-y-7 max-w-xl">
+                <header>
+                  <h3 className="text-xl font-bold text-foreground">Overview</h3>
+                  <p className="text-sm text-muted-foreground">
+                    {canEditServer ? 'Name and icon of your server.' : 'Only admins and the owner can edit these settings.'}
+                  </p>
+                </header>
+
+                <div>
+                  <p className={labelCls}>Server icon</p>
+                  <div className="flex items-center gap-4">
+                    <button
+                      type="button"
+                      disabled={!canEditServer}
+                      onClick={() => iconInputRef.current?.click()}
+                      aria-label="Change server icon"
+                      className="group relative w-24 h-24 rounded-2xl overflow-hidden border border-border bg-nexus-darkest flex-shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-default"
+                    >
+                      {iconUrl ? (
+                        <img src={iconUrl} alt="" className="w-full h-full object-cover" />
                       ) : (
-                        <span className={`text-[10px] uppercase font-semibold px-2 py-0.5 rounded ${ROLE_BADGE_CLASSES[m.role]}`}>
-                          {ROLE_LABELS[m.role]}
+                        <span className="w-full h-full flex items-center justify-center text-2xl font-bold text-primary-foreground" style={{ background: getAvatarColor(serverId) }}>
+                          {getInitials(shownName)}
                         </span>
                       )}
-                      {!isSelf && canKick(myRole, m.role) && (
-                        <button onClick={() => kickMember(m.id)} className="text-muted-foreground hover:text-destructive transition-colors text-xs">
-                          Expulser
-                        </button>
+                      {canEditServer && (
+                        <span className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex items-center justify-center">
+                          <Camera className="w-6 h-6 text-white" />
+                        </span>
                       )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Roles */}
-          {tab === 'roles' && (
-            <div>
-              <h2 className="text-xl font-bold text-foreground mb-1">Rôles</h2>
-              <p className="text-sm text-muted-foreground mb-6">Hiérarchie des rôles du serveur et permissions associées.</p>
-              <div className="space-y-2">
-                {([
-                  ['owner', 'Contrôle total du serveur. Ne peut être ni modifié ni expulsé.'],
-                  ['admin', 'Gère les salons, les invitations, les rôles inférieurs et expulse les membres.'],
-                  ['moderator', 'Supprime les messages et expulse les membres.'],
-                  ['member', 'Peut lire et écrire dans les salons.'],
-                ] as [MemberRole, string][]).map(([role, desc]) => (
-                  <div key={role} className="flex items-center gap-3 p-3 rounded-lg bg-nexus-light/10">
-                    <span className={`text-[10px] uppercase font-semibold px-2 py-0.5 rounded ${ROLE_BADGE_CLASSES[role]}`}>
-                      {ROLE_LABELS[role]}
-                    </span>
-                    <p className="flex-1 text-xs text-muted-foreground">{desc}</p>
-                    <span className="text-xs text-muted-foreground">
-                      {members.filter(m => m.role === role).length} membre{members.filter(m => m.role === role).length !== 1 ? 's' : ''}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Invites */}
-          {tab === 'invites' && (
-            <div>
-              <div className="flex items-center justify-between mb-6">
-                <h2 className="text-xl font-bold text-foreground">Invitations</h2>
-                <button onClick={() => setShowCreateInvite(true)} className="px-3 py-1.5 bg-primary text-primary-foreground rounded text-sm font-medium hover:bg-primary/90 transition-colors">
-                  Créer une invitation
-                </button>
-              </div>
-
-              {showCreateInvite && (
-                <div className="mb-6 p-4 bg-nexus-darker border border-border rounded-lg space-y-3">
-                  <p className="text-sm font-semibold text-foreground">Créer un lien d'invitation</p>
-                  <div className="flex gap-4">
-                    <div className="flex-1">
-                      <label className="block text-xs text-muted-foreground mb-1">Expire après</label>
-                      <select value={inviteExpiry} onChange={e => setInviteExpiry(e.target.value)} className="w-full bg-nexus-darkest border border-border rounded px-2 py-1.5 text-sm text-foreground focus:outline-none">
-                        <option value="1800000">30 minutes</option>
-                        <option value="3600000">1 heure</option>
-                        <option value="21600000">6 heures</option>
-                        <option value="43200000">12 heures</option>
-                        <option value="86400000">1 jour</option>
-                        <option value="604800000">7 jours</option>
-                        <option value="0">Jamais</option>
-                      </select>
-                    </div>
-                    <div className="flex-1">
-                      <label className="block text-xs text-muted-foreground mb-1">Utilisations max</label>
-                      <select value={inviteMaxUses} onChange={e => setInviteMaxUses(e.target.value)} className="w-full bg-nexus-darkest border border-border rounded px-2 py-1.5 text-sm text-foreground focus:outline-none">
-                        <option value="0">Sans limite</option>
-                        <option value="1">1</option>
-                        <option value="5">5</option>
-                        <option value="10">10</option>
-                        <option value="25">25</option>
-                        <option value="50">50</option>
-                        <option value="100">100</option>
-                      </select>
-                    </div>
-                  </div>
-                  <div className="flex gap-2">
-                    <button onClick={handleCreateInvite} className="px-3 py-1.5 bg-primary text-primary-foreground rounded text-sm font-medium hover:bg-primary/90 transition-colors">
-                      Générer & Copier
                     </button>
-                    <button onClick={() => setShowCreateInvite(false)} className="px-3 py-1.5 text-muted-foreground text-sm hover:text-foreground transition-colors">
-                      Annuler
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {invites.length === 0 ? (
-                <div className="text-center py-12">
-                  <Link2 className="w-12 h-12 text-muted-foreground/20 mx-auto mb-3" />
-                  <p className="text-muted-foreground">Aucune invitation active</p>
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  {invites.map(inv => {
-                    const expired = inv.expires_at && new Date(inv.expires_at) < new Date();
-                    const maxed = inv.max_uses && inv.uses >= inv.max_uses;
-                    return (
-                      <div key={inv.id} className={`flex items-center gap-3 p-3 rounded-lg bg-nexus-darker ${expired || maxed ? 'opacity-50' : ''}`}>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-mono text-foreground">{inv.code}</p>
-                          <p className="text-[10px] text-muted-foreground">
-                            {inv.uses}{inv.max_uses ? `/${inv.max_uses}` : ''} utilisations
-                            {inv.expires_at && ` · Expire ${format(new Date(inv.expires_at), 'dd MMM, HH:mm')}`}
-                            {expired && ' · Expiré'}
-                            {maxed && ' · Limite atteinte'}
-                          </p>
+                    <div className="space-y-2 min-w-0">
+                      <p className="text-xs text-muted-foreground">PNG, JPEG, WebP or GIF, up to 5 MB. Square images look best.</p>
+                      {canEditServer && (
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => iconInputRef.current?.click()}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border border-primary/50 text-primary hover:bg-primary/10 transition-colors"
+                          >
+                            <Camera className="w-3.5 h-3.5" /> {iconUrl ? 'Change icon' : 'Upload icon'}
+                          </button>
+                          {(iconFile || (server.icon_url && !iconRemoved)) && (
+                            <button
+                              type="button"
+                              onClick={() => { setIconFile(null); setIconRemoved(true); }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border border-border text-muted-foreground hover:text-nexus-red hover:border-nexus-red/50 transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" /> Remove icon
+                            </button>
+                          )}
+                          {(iconFile || iconRemoved) && (
+                            <button
+                              type="button"
+                              onClick={() => { setIconFile(null); setIconRemoved(false); }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+                            >
+                              <Undo2 className="w-3.5 h-3.5" /> Undo
+                            </button>
+                          )}
                         </div>
-                        <button onClick={() => copyInviteLink(inv.code)} className="text-muted-foreground hover:text-foreground transition-colors" title="Copier">
-                          {copiedInvite === inv.code ? <Check className="w-4 h-4 text-nexus-green" /> : <Copy className="w-4 h-4" />}
-                        </button>
-                        <button onClick={() => handleRevokeInvite(inv.id)} className="text-muted-foreground hover:text-destructive transition-colors text-xs">
-                          Révoquer
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Delete Server */}
-          {tab === 'delete' && (
-            <div>
-              <h2 className="text-xl font-bold text-destructive mb-2">Supprimer le serveur</h2>
-              {!isOwner ? (
-                <p className="text-sm text-muted-foreground">Seul le propriétaire peut supprimer ce serveur.</p>
-              ) : (
-                <div className="space-y-4">
-                  <div className="p-4 bg-destructive/10 border border-destructive/30 rounded-lg flex gap-3">
-                    <AlertTriangle className="w-5 h-5 text-destructive flex-shrink-0 mt-0.5" />
-                    <div>
-                      <p className="text-sm font-semibold text-destructive">Cette action est irréversible</p>
-                      <p className="text-xs text-muted-foreground mt-1">
-                        Supprimer ce serveur supprimera définitivement tous les salons, messages et membres.
-                      </p>
+                      )}
+                      {iconFile && <p className="text-[11px] text-nexus-neon truncate">New icon: {iconFile.name}</p>}
                     </div>
+                  </div>
+                  <input ref={iconInputRef} type="file" accept={IMAGE_ACCEPT} className="hidden" onChange={handleIconPick} />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="ss-name" className={labelCls}>Server name</label>
+                    <span className="text-[11px] tabular-nums text-muted-foreground">{name.length}/100</span>
+                  </div>
+                  <input
+                    id="ss-name"
+                    value={name}
+                    disabled={!canEditServer}
+                    onChange={e => setName(e.target.value.slice(0, 100))}
+                    className={inputCls}
+                  />
+                </div>
+
+                <dl className="grid grid-cols-2 gap-4 text-sm">
+                  <div>
+                    <dt className={labelCls}>Created</dt>
+                    <dd className="text-foreground">{format(new Date(server.created_at), 'MMM d, yyyy')}</dd>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">
-                      Tape « {server.name} » pour confirmer
-                    </label>
-                    <input
-                      value={deleteConfirm}
-                      onChange={e => setDeleteConfirm(e.target.value)}
-                      placeholder={server.name}
-                      className="w-full bg-nexus-darkest border border-destructive/30 rounded px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-destructive/50"
-                    />
+                    <dt className={labelCls}>Members</dt>
+                    <dd className="text-foreground">{members.length}</dd>
                   </div>
-                  <button
-                    onClick={handleDeleteServer}
-                    disabled={deleteConfirm !== server.name}
-                    className="px-4 py-2 bg-destructive text-destructive-foreground rounded text-sm font-medium hover:bg-destructive/90 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-                  >
-                    Supprimer le serveur
-                  </button>
+                </dl>
+              </section>
+            )}
+
+            {/* ------------------------------------------------ MEMBERS */}
+            {server && tab === 'members' && (
+              <section role="tabpanel" id="spanel-members" aria-labelledby="stab-members" className="space-y-6">
+                <header>
+                  <h3 className="text-xl font-bold text-foreground">Members and roles</h3>
+                  <p className="text-sm text-muted-foreground">{members.length} member{members.length !== 1 ? 's' : ''} in this server.</p>
+                </header>
+
+                <ul className="grid sm:grid-cols-2 gap-2">
+                  {(['owner', 'admin', 'moderator', 'member'] as MemberRole[]).map(role => {
+                    const count = members.filter(m => m.role === role).length;
+                    return (
+                      <li key={role} className="flex items-start gap-3 p-3 rounded-lg border border-border bg-nexus-darkest/60">
+                        <span className={`mt-0.5 text-[10px] uppercase font-semibold px-2 py-0.5 rounded ${ROLE_BADGE_CLASSES[role]}`}>{ROLE_NAMES[role]}</span>
+                        <span className="flex-1 text-xs text-muted-foreground">{ROLE_DESCRIPTIONS[role]}</span>
+                        <span className="text-xs text-foreground tabular-nums">{count}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+
+                <div className="relative">
+                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    value={memberQuery}
+                    onChange={e => setMemberQuery(e.target.value)}
+                    placeholder="Search members"
+                    aria-label="Search members"
+                    className={`${inputCls} pl-9`}
+                  />
                 </div>
+
+                {membersLoading && members.length === 0 ? (
+                  <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+                    <Loader2 className="w-4 h-4 animate-spin" /> Loading members...
+                  </div>
+                ) : filteredMembers.length === 0 ? (
+                  <p className="text-sm text-muted-foreground py-6 text-center">No member matches "{memberQuery}".</p>
+                ) : (
+                  <ul className="space-y-1">
+                    {filteredMembers.map(m => {
+                      const isSelf = m.user_id === user?.id;
+                      const roleChoices = !isSelf && canChangeRole(myRole, m.role) ? assignableRoles(myRole) : [];
+                      const kickable = !isSelf && canKick(myRole, m.role);
+                      const mname = m.profiles?.username ?? 'Unknown user';
+                      return (
+                        <li key={m.id} className="flex flex-wrap items-center gap-3 p-3 rounded-lg hover:bg-nexus-light/10 transition-colors">
+                          {m.profiles?.avatar_url ? (
+                            <img src={m.profiles.avatar_url} alt="" className="w-9 h-9 rounded-full object-cover flex-shrink-0" />
+                          ) : (
+                            <span className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-primary-foreground flex-shrink-0" style={{ background: getAvatarColor(m.user_id) }}>
+                              {getInitials(mname)}
+                            </span>
+                          )}
+                          <div className="flex-1 min-w-[8rem]">
+                            <p className="text-sm font-medium text-foreground truncate">
+                              {mname}
+                              <span className="text-muted-foreground text-xs ml-1">#{m.profiles?.discriminator ?? '0000'}</span>
+                              {isSelf && <span className="ml-2 text-[10px] text-primary">(you)</span>}
+                            </p>
+                            <p className="text-[11px] text-muted-foreground">Joined {format(new Date(m.joined_at), 'MMM d, yyyy')}</p>
+                          </div>
+
+                          {roleChoices.length > 0 ? (
+                            <select
+                              aria-label={`Role of ${mname}`}
+                              value={m.role}
+                              onChange={e => changeRole(m.id, e.target.value as MemberRole)}
+                              className="bg-nexus-darkest border border-border rounded-md px-2 py-1 text-xs text-foreground focus:outline-none focus:border-primary"
+                            >
+                              {[m.role, ...roleChoices.filter(r => r !== m.role)].map(r => (
+                                <option key={r} value={r}>{ROLE_NAMES[r]}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className={`text-[10px] uppercase font-semibold px-2 py-0.5 rounded ${ROLE_BADGE_CLASSES[m.role]}`}>{ROLE_NAMES[m.role]}</span>
+                          )}
+
+                          {kickable && (kickTarget === m.id ? (
+                            <span className="flex items-center gap-2 text-xs">
+                              <button onClick={() => handleKick(m.id)} className="px-2 py-1 rounded bg-nexus-red/90 text-white font-medium hover:bg-nexus-red">Remove</button>
+                              <button onClick={() => setKickTarget(null)} className="text-muted-foreground hover:text-foreground">Cancel</button>
+                            </span>
+                          ) : (
+                            <button
+                              onClick={() => setKickTarget(m.id)}
+                              aria-label={`Remove ${mname} from the server`}
+                              className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-nexus-red transition-colors"
+                            >
+                              <UserMinus className="w-3.5 h-3.5" /> Remove
+                            </button>
+                          ))}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            )}
+
+            {/* ------------------------------------------------ INVITES */}
+            {server && tab === 'invites' && (
+              <section role="tabpanel" id="spanel-invites" aria-labelledby="stab-invites" className="space-y-6">
+                <header>
+                  <h3 className="text-xl font-bold text-foreground">Invites</h3>
+                  <p className="text-sm text-muted-foreground">Share a link so people can join this server.</p>
+                </header>
+
+                {!canManageInvites ? (
+                  <p className="text-sm text-muted-foreground">Only moderators, admins and the owner can manage invites.</p>
+                ) : (
+                  <>
+                    <div className="p-4 rounded-lg border border-border bg-nexus-darkest/60">
+                      <div className="grid sm:grid-cols-[1fr_1fr_auto] gap-3 items-end">
+                        <div>
+                          <label htmlFor="inv-exp" className={labelCls}>Expires after</label>
+                          <select id="inv-exp" value={expiryMs} onChange={e => setExpiryMs(Number(e.target.value))} className={inputCls}>
+                            {EXPIRY_OPTIONS.map(o => <option key={o.ms} value={o.ms}>{o.label}</option>)}
+                          </select>
+                        </div>
+                        <div>
+                          <label htmlFor="inv-max" className={labelCls}>Max uses</label>
+                          <select id="inv-max" value={maxUses} onChange={e => setMaxUses(Number(e.target.value))} className={inputCls}>
+                            {MAX_USES_OPTIONS.map(n => <option key={n} value={n}>{n === 0 ? 'No limit' : `${n} use${n > 1 ? 's' : ''}`}</option>)}
+                          </select>
+                        </div>
+                        <button
+                          onClick={handleCreateInvite}
+                          disabled={creatingInvite}
+                          className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md text-sm font-semibold bg-primary text-primary-foreground hover:bg-primary/90 shadow-[0_0_14px_hsl(var(--primary)/0.3)] disabled:opacity-50 transition-all"
+                        >
+                          {creatingInvite ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                          Create invite
+                        </button>
+                      </div>
+                      <p className="mt-2 text-[11px] text-muted-foreground">The link is copied to your clipboard when it is created.</p>
+                    </div>
+
+                    {invitesError && (
+                      <div className="flex items-center gap-2 text-sm text-nexus-red" role="alert">
+                        <AlertCircle className="w-4 h-4" /> {invitesError}
+                        <button onClick={fetchInvites} className="underline ml-1">Retry</button>
+                      </div>
+                    )}
+
+                    {invitesLoading && invites.length === 0 ? (
+                      <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+                        <Loader2 className="w-4 h-4 animate-spin" /> Loading invites...
+                      </div>
+                    ) : invites.length === 0 && !invitesError ? (
+                      <div className="text-center py-10 border border-dashed border-border rounded-lg">
+                        <Link2 className="w-8 h-8 mx-auto text-muted-foreground/50 mb-2" />
+                        <p className="text-sm font-medium text-foreground">No active invites</p>
+                        <p className="text-xs text-muted-foreground">Create your first invite link above.</p>
+                      </div>
+                    ) : (
+                      <ul className="space-y-2">
+                        {invites.map(inv => {
+                          const state = inviteState(inv);
+                          return (
+                            <li key={inv.id} className={`flex flex-wrap items-center gap-3 p-3 rounded-lg border border-border ${state === 'active' ? 'bg-nexus-darkest/60' : 'opacity-60'}`}>
+                              <div className="flex-1 min-w-[10rem]">
+                                <p className="text-sm font-mono text-foreground truncate">{inviteUrl(inv.code)}</p>
+                                <p className="text-[11px] text-muted-foreground">
+                                  {inv.uses}{inv.max_uses !== null ? ` / ${inv.max_uses}` : ''} use{inv.uses !== 1 ? 's' : ''}
+                                  {' - '}
+                                  {state === 'expired'
+                                    ? 'Expired'
+                                    : state === 'exhausted'
+                                      ? 'Max uses reached'
+                                      : inv.expires_at
+                                        ? `Expires in ${formatDistanceToNowStrict(new Date(inv.expires_at))}`
+                                        : 'Never expires'}
+                                </p>
+                              </div>
+                              {state === 'active' && (
+                                <button
+                                  onClick={() => copyLink(inv.code)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border border-primary/50 text-primary hover:bg-primary/10 transition-colors"
+                                >
+                                  {copiedCode === inv.code ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                                  {copiedCode === inv.code ? 'Copied' : 'Copy link'}
+                                </button>
+                              )}
+                              {revokeTarget === inv.id ? (
+                                <span className="flex items-center gap-2 text-xs">
+                                  <button onClick={() => handleRevokeInvite(inv.id)} className="px-2 py-1 rounded bg-nexus-red/90 text-white font-medium hover:bg-nexus-red">Revoke</button>
+                                  <button onClick={() => setRevokeTarget(null)} className="text-muted-foreground hover:text-foreground">Cancel</button>
+                                </span>
+                              ) : (
+                                <button
+                                  onClick={() => setRevokeTarget(inv.id)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border border-border text-muted-foreground hover:text-nexus-red hover:border-nexus-red/50 transition-colors"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" /> {state === 'active' ? 'Revoke' : 'Delete'}
+                                </button>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </>
+                )}
+              </section>
+            )}
+
+            {/* ------------------------------------------------ DELETE */}
+            {server && tab === 'delete' && isOwner && (
+              <section role="tabpanel" id="spanel-delete" aria-labelledby="stab-delete" className="space-y-5 max-w-xl">
+                <header>
+                  <h3 className="text-xl font-bold text-nexus-red">Delete server</h3>
+                  <p className="text-sm text-muted-foreground">This action is permanent and cannot be undone.</p>
+                </header>
+                <div className="flex gap-3 p-4 rounded-lg border border-nexus-red/40 bg-nexus-red/5">
+                  <AlertTriangle className="w-5 h-5 text-nexus-red flex-shrink-0 mt-0.5" />
+                  <p className="text-sm text-foreground/90">
+                    Deleting <strong>{server.name}</strong> permanently removes all of its channels, messages, invites and memberships for all {members.length} member{members.length !== 1 ? 's' : ''}.
+                  </p>
+                </div>
+                <div>
+                  <label htmlFor="ss-delete" className={labelCls}>Type the server name to confirm</label>
+                  <input
+                    id="ss-delete"
+                    value={deleteInput}
+                    onChange={e => setDeleteInput(e.target.value)}
+                    placeholder={server.name}
+                    autoComplete="off"
+                    className={inputCls}
+                  />
+                </div>
+                <button
+                  onClick={handleDeleteServer}
+                  disabled={deleteInput !== server.name || deleting}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-md text-sm font-semibold bg-nexus-red text-white hover:bg-nexus-red/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                >
+                  {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                  Delete this server
+                </button>
+              </section>
+            )}
+          </div>
+
+          {/* Save bar (overview only: every other tab applies its changes immediately) */}
+          {server && tab === 'overview' && canEditServer && (
+            <div className={`flex-shrink-0 border-t px-5 sm:px-8 py-3 flex flex-wrap items-center gap-3 transition-colors ${dirty ? 'border-primary/40 bg-nexus-darkest' : 'border-border bg-nexus-darker'}`}>
+              <div className="flex-1 min-w-[10rem] text-sm" role="status" aria-live="polite">
+                {formError ? (
+                  <span className="flex items-start gap-1.5 text-nexus-red"><AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" /><span>{formError}</span></span>
+                ) : confirmDiscard ? (
+                  <span className="text-nexus-yellow">You have unsaved changes. Discard them?</span>
+                ) : dirty ? (
+                  <span className="text-foreground">You have unsaved changes</span>
+                ) : (
+                  <span className="text-muted-foreground">All changes saved</span>
+                )}
+              </div>
+              {confirmDiscard ? (
+                <>
+                  <button onClick={() => setConfirmDiscard(false)} className="px-3 py-2 rounded-md text-sm text-foreground border border-border hover:border-primary/50 transition-colors">Keep editing</button>
+                  <button onClick={() => { handleCancelOverview(); onClose(); }} className="px-3 py-2 rounded-md text-sm font-medium bg-nexus-red/90 text-white hover:bg-nexus-red transition-colors">Discard and close</button>
+                </>
+              ) : (
+                <>
+                  <button onClick={handleCancelOverview} disabled={!dirty || saving} className="px-3 py-2 rounded-md text-sm text-muted-foreground hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed transition-colors">Cancel</button>
+                  <button
+                    onClick={handleSaveOverview}
+                    disabled={!dirty || saving}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-md text-sm font-semibold bg-primary text-primary-foreground hover:bg-primary/90 shadow-[0_0_16px_hsl(var(--primary)/0.35)] disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed transition-all"
+                  >
+                    {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+                    {saving ? 'Saving...' : 'Save changes'}
+                  </button>
+                </>
               )}
             </div>
           )}
-
-          {/* Placeholder tabs */}
-          {tab === 'emoji' && <PlaceholderTab title="Emoji" />}
-          {tab === 'stickers' && <PlaceholderTab title="Autocollants" />}
-          {tab === 'soundboard' && <PlaceholderTab title="Soundboard" />}
-          {tab === 'access' && <PlaceholderTab title="Accès" />}
-          {tab === 'integrations' && <PlaceholderTab title="Intégrations" />}
-          {tab === 'security' && <PlaceholderTab title="Configuration de Sécurité" />}
-          {tab === 'audit' && <PlaceholderTab title="Logs du serveur" />}
-          {tab === 'bans' && <PlaceholderTab title="Bannissements" />}
-          {tab === 'automod' && <PlaceholderTab title="AutoMod" />}
-          {tab === 'community' && <PlaceholderTab title="Activer la communauté" />}
-          {tab === 'template' && <PlaceholderTab title="Modèle de serveur" />}
         </div>
-
-        {/* Empty right space */}
-        <div className="flex-1" />
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Edit, Eye, LogOut, Copy, Sparkles, ChevronRight } from 'lucide-react';
+import { Edit, LogOut, Copy, Server, X } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useApp } from '@/contexts/AppContext';
 import { supabase } from '@/lib/supabase';
@@ -33,6 +33,14 @@ const UserProfilePanel: React.FC<UserProfilePanelProps> = ({ isOpen, onClose, on
   const userId = user?.id ?? '';
   const status = profile?.status ?? 'online';
 
+  // Close on Escape
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   const statusColors: Record<string, string> = {
     online: 'bg-nexus-green',
     idle: 'bg-nexus-yellow',
@@ -40,33 +48,46 @@ const UserProfilePanel: React.FC<UserProfilePanelProps> = ({ isOpen, onClose, on
     offline: 'bg-muted-foreground',
   };
 
+  const actionClass = 'w-full flex items-center gap-3 px-3 py-2.5 text-sm text-foreground hover:bg-primary/10 hover:text-primary rounded-xl transition-colors nexus-press group';
+
   return (
     <>
       {/* Overlay */}
-      {isOpen && (
-        <div
-          className="fixed inset-0 z-[999] bg-black/60 transition-opacity duration-300"
-          onClick={onClose}
-        />
-      )}
+      <div
+        aria-hidden
+        className={`fixed inset-0 z-[999] bg-black/60 backdrop-blur-sm transition-opacity duration-300 ${isOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+        onClick={onClose}
+      />
 
       {/* Panel */}
       <div
-        className={`fixed top-0 left-0 z-[1000] h-full w-[340px] bg-nexus-darkest shadow-2xl transition-transform duration-300 ease-out ${
-          isOpen ? 'translate-x-0' : '-translate-x-full'
+        role="dialog"
+        aria-modal="true"
+        aria-label="Your profile"
+        aria-hidden={!isOpen}
+        className={`fixed top-3 left-3 bottom-3 z-[1000] w-[340px] max-w-[calc(100vw-1.5rem)] bg-popover/95 backdrop-blur-xl border border-border rounded-[1.25rem] shadow-[0_24px_60px_-12px_hsl(232_60%_2%/0.9),0_0_40px_-12px_hsl(var(--primary)/0.3)] overflow-hidden transition-all duration-300 ease-out ${
+          isOpen ? 'translate-x-0 opacity-100' : '-translate-x-[110%] opacity-0 pointer-events-none'
         }`}
         onClick={e => e.stopPropagation()}
       >
         <div className="h-full overflow-y-auto">
           {/* Banner */}
           <div
-            className="h-[120px] relative"
+            className="h-[120px] relative nexus-grain"
             style={{
               background: profile?.banner_url
                 ? `url(${profile.banner_url}) center/cover`
-                : 'linear-gradient(135deg, hsl(var(--primary)), hsl(var(--nexus-neon)))',
+                : 'linear-gradient(135deg, hsl(var(--primary) / 0.9), hsl(var(--nexus-violet) / 0.85))',
             }}
-          />
+          >
+            <button
+              onClick={onClose}
+              aria-label="Close profile"
+              className="absolute top-2.5 right-2.5 z-10 w-8 h-8 rounded-full bg-black/40 backdrop-blur text-white/90 hover:bg-black/60 flex items-center justify-center transition-colors nexus-press"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
 
           {/* Avatar */}
           <div className="px-4 -mt-10 relative z-10">
@@ -75,26 +96,26 @@ const UserProfilePanel: React.FC<UserProfilePanelProps> = ({ isOpen, onClose, on
                 <img
                   src={profile.avatar_url}
                   alt={displayName}
-                  className="w-20 h-20 rounded-full object-cover border-[6px] border-nexus-darkest"
+                  className="w-20 h-20 rounded-full object-cover border-[5px] border-popover nexus-glow-sm"
                 />
               ) : (
                 <div
-                  className="w-20 h-20 rounded-full flex items-center justify-center text-2xl font-bold text-primary-foreground border-[6px] border-nexus-darkest"
+                  className="w-20 h-20 rounded-full flex items-center justify-center text-2xl font-display font-bold text-primary-foreground border-[5px] border-popover nexus-glow-sm"
                   style={{ background: getAvatarColor(userId) }}
                 >
                   {getInitials(displayName)}
                 </div>
               )}
               <div
-                className={`absolute bottom-1 right-1 w-5 h-5 rounded-full border-[3px] border-nexus-darkest ${statusColors[status]}`}
+                className={`absolute bottom-1 right-1 w-5 h-5 rounded-full border-[3px] border-popover ${statusColors[status]}`}
               />
             </div>
           </div>
 
           {/* User info */}
           <div className="px-4 pt-2 pb-3">
-            <h3 className="text-xl font-bold text-foreground">{displayName}</h3>
-            <p className="text-sm text-muted-foreground">
+            <h3 className="text-xl font-display font-bold text-foreground">{displayName}</h3>
+            <p className="nexus-mono text-xs text-muted-foreground">
               {displayName}#{discriminator}
             </p>
             {profile?.pronouns && (
@@ -104,97 +125,71 @@ const UserProfilePanel: React.FC<UserProfilePanelProps> = ({ isOpen, onClose, on
 
           {/* Custom status */}
           {profile?.custom_status && (
-            <div className="mx-4 mb-3 px-3 py-2 bg-nexus-darker rounded-lg">
+            <div className="mx-4 mb-3 px-3 py-2 bg-nexus-raised border border-border rounded-xl">
               <p className="text-sm text-foreground">{profile.custom_status}</p>
             </div>
           )}
 
-          <div className="mx-4 h-px bg-border/50" />
+          <div className="mx-4 h-px bg-border" />
 
           {/* About me */}
           {profile?.bio && (
             <>
               <div className="px-4 py-3">
-                <h4 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-1">
-                  À propos de moi
-                </h4>
+                <h4 className="nexus-tag mb-1">About me</h4>
                 <p className="text-sm text-foreground leading-relaxed">{profile.bio}</p>
               </div>
-              <div className="mx-4 h-px bg-border/50" />
+              <div className="mx-4 h-px bg-border" />
             </>
           )}
 
           {/* Member since */}
           <div className="px-4 py-3">
-            <h4 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-1">
-              Créé le
-            </h4>
-            <p className="text-sm text-foreground">
+            <h4 className="nexus-tag mb-1">Member since</h4>
+            <p className="nexus-mono text-sm text-foreground">
               {profile?.created_at
                 ? format(new Date(profile.created_at), 'd MMM yyyy')
                 : '—'}
             </p>
           </div>
 
-          <div className="mx-4 h-px bg-border/50" />
+          <div className="mx-4 h-px bg-border" />
 
-          {/* Mutual servers */}
-          <button className="w-full px-4 py-3 flex items-center justify-between hover:bg-nexus-darker/50 transition-colors">
+          {/* Server count */}
+          <div className="px-4 py-3 flex items-center gap-2">
+            <Server className="w-4 h-4 text-nexus-violet" />
             <span className="text-sm text-foreground">
-              Serveurs en commun — {serverCount}
+              Member of <span className="nexus-mono text-primary">{serverCount}</span> {serverCount === 1 ? 'server' : 'servers'}
             </span>
-            <ChevronRight className="w-4 h-4 text-muted-foreground" />
-          </button>
-
-          <div className="mx-4 h-px bg-border/50" />
-
-          {/* Boost CTA */}
-          <div className="mx-4 my-3 p-3 rounded-lg bg-nexus-yellow/20">
-            <div className="flex items-center gap-2 mb-2">
-              <Sparkles className="w-5 h-5 text-nexus-yellow" />
-              <span className="font-bold text-sm text-foreground">Booste ton profil</span>
-            </div>
-            <div className="flex gap-2">
-              <button className="px-3 py-1.5 bg-foreground/10 hover:bg-foreground/20 rounded text-xs font-medium text-foreground transition-colors">
-                Voir les avantages
-              </button>
-              <button className="px-3 py-1.5 bg-foreground/10 hover:bg-foreground/20 rounded text-xs font-medium text-foreground transition-colors">
-                Boutique
-              </button>
-            </div>
           </div>
 
-          <div className="mx-4 h-px bg-border/50" />
+          <div className="mx-4 h-px bg-border" />
 
           {/* Actions */}
-          <div className="px-4 py-3 space-y-0.5">
+          <div className="p-3 space-y-0.5">
             <button
               onClick={() => { onClose(); onOpenSettings(); }}
-              className="w-full flex items-center gap-3 px-2 py-2 text-sm text-foreground hover:bg-nexus-darker rounded-md transition-colors"
+              className={actionClass}
             >
-              <Edit className="w-4 h-4 text-muted-foreground" />
-              Modifier le profil
-            </button>
-            <button className="w-full flex items-center gap-3 px-2 py-2 text-sm text-foreground hover:bg-nexus-darker rounded-md transition-colors">
-              <Eye className="w-4 h-4 text-muted-foreground" />
-              Invisible
+              <Edit className="w-4 h-4 text-muted-foreground group-hover:text-primary" />
+              Edit profile
             </button>
             <button
               onClick={async () => { await logout(); onClose(); }}
-              className="w-full flex items-center gap-3 px-2 py-2 text-sm text-foreground hover:bg-nexus-darker rounded-md transition-colors"
+              className={actionClass}
             >
-              <LogOut className="w-4 h-4 text-muted-foreground" />
-              Changer de compte
+              <LogOut className="w-4 h-4 text-muted-foreground group-hover:text-primary" />
+              Switch account
             </button>
             <button
               onClick={() => {
                 navigator.clipboard.writeText(userId);
-                toast.success('ID copié !');
+                toast.success('ID copied!');
               }}
-              className="w-full flex items-center gap-3 px-2 py-2 text-sm text-foreground hover:bg-nexus-darker rounded-md transition-colors"
+              className={actionClass}
             >
-              <Copy className="w-4 h-4 text-muted-foreground" />
-              Copier l'identifiant
+              <Copy className="w-4 h-4 text-muted-foreground group-hover:text-primary" />
+              Copy user ID
             </button>
           </div>
         </div>

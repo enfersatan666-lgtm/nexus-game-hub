@@ -11,6 +11,24 @@ export interface Profile {
   created_at: string;
 }
 
+export type PresenceStatus = Profile['status'];
+
+/** Colonnes de profiles modifiables par le client (cf. GRANT UPDATE dans 0001_init.sql). */
+export type ProfileUpdate = Partial<
+  Pick<Profile, 'username' | 'avatar_url' | 'banner_url' | 'bio' | 'pronouns' | 'status' | 'custom_status'>
+>;
+
+export interface ServerInvite {
+  id: string;
+  server_id: string;
+  code: string;
+  creator_id: string;
+  expires_at: string | null;
+  max_uses: number | null;
+  uses: number;
+  created_at: string;
+}
+
 export interface ServerRow {
   id: string;
   name: string;

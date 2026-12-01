@@ -1,349 +1,298 @@
-import React, { useRef, useEffect, useState } from 'react';
-import { format, isToday, isYesterday } from 'date-fns';
-import { Hash, Bell, Pin, Users, Search, Edit2, Trash2, MoreHorizontal } from 'lucide-react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, Hash, Search, SendHorizontal, Users, X } from 'lucide-react';
 import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
-import { useMessages } from '@/hooks/useMessages';
+import { useMessages, MAX_MESSAGE_LENGTH, type LocalMessage } from '@/hooks/useMessages';
 import { useChannels } from '@/hooks/useChannels';
 import { useMembers, isStaff } from '@/hooks/useMembers';
 import { JitsiVoicePanel } from '@/components/JitsiVoicePanel';
+import MessageItem from '@/components/MessageItem';
 import { leaveVoiceChannel } from '@/hooks/useVoicePresence';
-import { getInitials, getAvatarColor } from '@/data/mockData';
+import { groupMessages, trimMessageContent } from '@/lib/messageGrouping';
 import { Skeleton } from '@/components/ui/skeleton';
-import type { MessageWithProfile } from '@/types/database';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 
-// ── Timestamp formatter ──────────────────────────────────────────────────────
-function formatTimestamp(ts: string) {
-  const d = new Date(ts);
-  if (isToday(d)) return `Today at ${format(d, 'h:mm a')}`;
-  if (isYesterday(d)) return `Yesterday at ${format(d, 'h:mm a')}`;
-  return format(d, 'MM/dd/yyyy');
-}
+const SCROLL_THRESHOLD = 80;
+const COUNTER_FROM = MAX_MESSAGE_LENGTH - 500;
+const SKELETON_WIDTHS = ['w-2/3', 'w-1/2', 'w-3/4', 'w-2/5', 'w-3/5', 'w-1/3'];
 
-// ── Single message bubble ────────────────────────────────────────────────────
-const MessageBubble = React.memo(({
-  msg,
-  compact,
-  onEdit,
-  onDelete,
-  currentUserId,
-  canModerate,
-}: {
-  msg: MessageWithProfile;
-  compact: boolean;
-  onEdit: (id: string, content: string) => void;
-  onDelete: (id: string) => void;
-  currentUserId: string;
-  canModerate: boolean;
-}) => {
-  const [hovered, setHovered] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [editVal, setEditVal] = useState(msg.content);
-  const profile = msg.profiles;
-  const username = profile?.username ?? 'Unknown';
-  const userId = msg.user_id;
-  const isOwn = userId === currentUserId;
-
-  const handleEditSave = () => {
-    if (editVal.trim() && editVal !== msg.content) onEdit(msg.id, editVal.trim());
-    setEditing(false);
-  };
-
-  return (
-    <div
-      className={`group relative flex gap-3 py-0.5 px-2 -mx-2 rounded-md hover:bg-nexus-light/20 transition-colors ${!compact ? 'pt-3' : ''}`}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-    >
-      {/* Avatar / spacer */}
-      <div className="w-10 flex-shrink-0 mt-0.5">
-        {!compact ? (
-          profile?.avatar_url ? (
-            <img src={profile.avatar_url} alt={username} className="w-10 h-10 rounded-full object-cover" />
-          ) : (
-            <div
-              className="w-10 h-10 rounded-full flex items-center justify-center text-xs font-bold text-primary-foreground"
-              style={{ background: getAvatarColor(userId) }}
-            >
-              {getInitials(username)}
-            </div>
-          )
-        ) : (
-          <span className="text-[10px] text-muted-foreground/0 group-hover:text-muted-foreground/60 transition-colors block text-center leading-[40px] select-none">
-            {format(new Date(msg.created_at), 'HH:mm')}
-          </span>
-        )}
-      </div>
-
-      {/* Content */}
-      <div className="flex-1 min-w-0">
-        {!compact && (
-          <div className="flex items-baseline gap-2 mb-0.5">
-            <span className="font-semibold text-sm text-foreground hover:underline cursor-pointer">{username}</span>
-            {profile?.discriminator && (
-              <span className="text-[10px] text-muted-foreground/60">#{profile.discriminator}</span>
-            )}
-            <span className="text-[10px] text-muted-foreground">{formatTimestamp(msg.created_at)}</span>
-            {msg.edited && <span className="text-[10px] text-muted-foreground italic">(edited)</span>}
-          </div>
-        )}
-
-        {editing ? (
-          <div className="flex gap-2 items-center mt-1">
-            <input
-              className="flex-1 bg-nexus-darkest border border-border rounded-md px-2 py-1 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary/50"
-              value={editVal}
-              onChange={e => setEditVal(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter') handleEditSave();
-                if (e.key === 'Escape') setEditing(false);
-              }}
-              autoFocus
-            />
-            <button onClick={handleEditSave} className="text-xs text-primary hover:underline">Save</button>
-            <button onClick={() => setEditing(false)} className="text-xs text-muted-foreground hover:underline">Cancel</button>
-          </div>
-        ) : (
-          <div className="text-sm text-foreground/90 leading-relaxed whitespace-pre-wrap break-words">
-            {msg.content.split(/(```[\s\S]*?```)/g).map((part, i) => {
-              if (part.startsWith('```') && part.endsWith('```')) {
-                const code = part.slice(3, -3).replace(/^\w+\n/, '');
-                return (
-                  <pre key={i} className="bg-nexus-darkest rounded-md p-3 my-1 text-xs font-mono overflow-x-auto border border-border/50">
-                    <code>{code}</code>
-                  </pre>
-                );
-              }
-              return <span key={i}>{part}</span>;
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* Hover actions */}
-      {hovered && !editing && (
-        <div className="absolute -top-3 right-2 flex items-center gap-0.5 bg-nexus-darker border border-border/50 rounded-md shadow-lg p-0.5 z-10">
-          {isOwn && (
-            <button
-              onClick={() => setEditing(true)}
-              className="p-1.5 hover:bg-nexus-light rounded text-muted-foreground hover:text-foreground transition-colors"
-              title="Edit"
-            >
-              <Edit2 className="w-3.5 h-3.5" />
-            </button>
-          )}
-          {(isOwn || canModerate) && (
-            <button
-              onClick={() => onDelete(msg.id)}
-              className="p-1.5 hover:bg-nexus-light rounded text-muted-foreground hover:text-destructive transition-colors"
-              title={isOwn ? "Supprimer" : "Supprimer (modération)"}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          )}
-          <button className="p-1.5 hover:bg-nexus-light rounded text-muted-foreground hover:text-foreground transition-colors">
-            <MoreHorizontal className="w-3.5 h-3.5" />
-          </button>
+// ── Skeleton ─────────────────────────────────────────────────────────────────
+const MessageSkeleton: React.FC = () => (
+  <div className="flex-1 overflow-hidden px-4 py-4 space-y-5" aria-busy="true" aria-label="Loading messages">
+    {SKELETON_WIDTHS.map((w, i) => (
+      <div key={i} className="flex gap-3">
+        <Skeleton className="w-10 h-10 rounded-full flex-shrink-0" />
+        <div className="space-y-2 flex-1">
+          <Skeleton className="h-3 w-28" />
+          <Skeleton className={`h-4 ${w}`} />
         </div>
-      )}
-    </div>
-  );
-});
+      </div>
+    ))}
+  </div>
+);
 
 // ── Message list ─────────────────────────────────────────────────────────────
-const MessageList: React.FC<{
+interface ListProps {
   channelName: string;
   channelTopic: string | null;
-  messages: MessageWithProfile[];
+  messages: LocalMessage[];
   loading: boolean;
-  editMessage: (id: string, content: string) => void;
-  deleteMessage: (id: string) => void;
-}> = ({ channelName, channelTopic, messages, loading, editMessage, deleteMessage }) => {
-  const { user } = useAuth();
-  const { selectedServerId } = useApp();
-  const { myRole } = useMembers(selectedServerId);
-  const canModerate = isStaff(myRole);
-  const currentUserId = user?.id ?? '';
+  query: string;
+  currentUserId: string;
+  canModerate: boolean;
+  onEdit: (id: string, content: string) => Promise<boolean>;
+  onRequestDelete: (m: LocalMessage) => void;
+  onRetry: (id: string) => void;
+  onDiscard: (id: string) => void;
+}
 
-  const bottomRef = useRef<HTMLDivElement>(null);
+const MessageList: React.FC<ListProps> = ({
+  channelName, channelTopic, messages, loading, query, currentUserId, canModerate,
+  onEdit, onRequestDelete, onRetry, onDiscard,
+}) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const atBottomRef = useRef(true);
+  const prevLenRef = useRef(0);
+  const initialScrollDone = useRef(false);
+  const hashHandled = useRef(false);
   const [atBottom, setAtBottom] = useState(true);
+  const [newCount, setNewCount] = useState(0);
+  const [flashId, setFlashId] = useState<string | null>(null);
 
-  // Auto-scroll on new messages if at bottom
-  useEffect(() => {
-    if (atBottom) {
-      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [messages, atBottom]);
+  const searching = query.trim().length > 0;
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return messages;
+    return messages.filter(m =>
+      m.content.toLowerCase().includes(q) || (m.profiles?.username ?? '').toLowerCase().includes(q));
+  }, [messages, query]);
+
+  const timeline = useMemo(() => groupMessages(visible, { groupConsecutive: !searching }), [visible, searching]);
+
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
+    const el = containerRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior });
+  }, []);
 
   const handleScroll = () => {
     const el = containerRef.current;
     if (!el) return;
-    const threshold = 100;
-    setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < threshold);
+    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < SCROLL_THRESHOLD;
+    atBottomRef.current = bottom;
+    setAtBottom(bottom);
+    if (bottom) setNewCount(0);
   };
 
-  const jumpToBottom = () => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-    setAtBottom(true);
-  };
+  // Initial positioning + follow new messages unless the user scrolled up
+  useLayoutEffect(() => {
+    if (loading) return;
+    const prevLen = prevLenRef.current;
+    prevLenRef.current = messages.length;
 
-  if (loading) {
-    return (
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
-        {Array.from({ length: 6 }).map((_, i) => (
-          <div key={i} className="flex gap-3">
-            <Skeleton className="w-10 h-10 rounded-full flex-shrink-0" />
-            <div className="space-y-2 flex-1">
-              <Skeleton className="h-3 w-32" />
-              <Skeleton className="h-4 w-3/4" />
-            </div>
-          </div>
-        ))}
-      </div>
-    );
-  }
+    if (!initialScrollDone.current) {
+      if (messages.length > 0) { scrollToBottom('auto'); initialScrollDone.current = true; }
+      return;
+    }
+    if (searching || messages.length <= prevLen) return;
+    const last = messages[messages.length - 1];
+    if (last.user_id === currentUserId || atBottomRef.current) scrollToBottom('smooth');
+    else setNewCount(c => c + (messages.length - prevLen));
+  }, [messages, loading, searching, currentUserId, scrollToBottom]);
 
-  // Group messages: same user within 5 minutes
-  const grouped: { msg: MessageWithProfile; compact: boolean }[] = [];
-  messages.forEach((msg, i) => {
-    const prev = messages[i - 1];
-    const isCompact = !!prev &&
-      prev.user_id === msg.user_id &&
-      new Date(msg.created_at).getTime() - new Date(prev.created_at).getTime() < 5 * 60 * 1000;
-    grouped.push({ msg, compact: isCompact });
-  });
+  // Jump to #message-<id> (copied message link)
+  useEffect(() => {
+    if (loading || hashHandled.current || messages.length === 0) return;
+    const m = window.location.hash.match(/^#message-(.+)$/);
+    if (!m) { hashHandled.current = true; return; }
+    hashHandled.current = true;
+    const target = document.getElementById(`message-${m[1]}`);
+    if (!target) return;
+    target.scrollIntoView({ block: 'center' });
+    setFlashId(m[1]);
+    const t = window.setTimeout(() => setFlashId(null), 2500);
+    return () => window.clearTimeout(t);
+  }, [loading, messages]);
+
+  if (loading) return <MessageSkeleton />;
 
   return (
     <div className="relative flex-1 min-h-0">
       <div
         ref={containerRef}
         onScroll={handleScroll}
-        className="h-full overflow-y-auto px-4 py-4 space-y-0"
+        role="log"
+        aria-live="polite"
+        aria-label={`Messages in #${channelName}`}
+        className="h-full overflow-y-auto pb-4"
       >
-        {/* Welcome header */}
-        <div className="mb-6 pb-4 border-b border-border/30">
-          <div className="w-16 h-16 rounded-full bg-nexus-light flex items-center justify-center mb-3">
-            <Hash className="w-8 h-8 text-foreground" />
-          </div>
-          <h2 className="text-2xl font-bold text-foreground">Welcome to #{channelName}!</h2>
-          <p className="text-sm text-muted-foreground mt-1">
-            {channelTopic || `This is the start of the #${channelName} channel.`}
-          </p>
-        </div>
-
-        {messages.length === 0 && (
-          <div className="flex flex-col items-center justify-center py-12 text-center">
-            <p className="text-muted-foreground">No messages yet.</p>
-            <p className="text-sm text-muted-foreground/60 mt-1">Be the first to say something! 🎮</p>
+        {!searching && (
+          <div className="px-4 pt-6 pb-4">
+            <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-xl border border-primary/40 bg-nexus-darkest text-primary">
+              <Hash className="h-7 w-7" />
+            </div>
+            <h2 className="text-2xl font-bold text-foreground">Welcome to #{channelName}</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {channelTopic || `This is the start of the #${channelName} channel.`}
+            </p>
           </div>
         )}
 
-        {grouped.map(({ msg, compact }) => (
-          <MessageBubble
-            key={msg.id}
-            msg={msg}
-            compact={compact}
-            currentUserId={currentUserId}
-            canModerate={canModerate}
-            onEdit={editMessage}
-            onDelete={deleteMessage}
-          />
-        ))}
-        <div ref={bottomRef} />
+        {messages.length === 0 && (
+          <div className="px-4 py-10 text-center">
+            <p className="text-sm text-muted-foreground">No messages yet</p>
+            <p className="mt-1 text-xs text-muted-foreground/70">Be the first to say something in #{channelName}.</p>
+          </div>
+        )}
+
+        {searching && visible.length === 0 && (
+          <div className="px-4 py-10 text-center">
+            <p className="text-sm text-muted-foreground">No messages match "{query.trim()}"</p>
+            <p className="mt-1 text-xs text-muted-foreground/70">Search covers the {messages.length} loaded messages.</p>
+          </div>
+        )}
+
+        {timeline.map(item =>
+          item.type === 'day' ? (
+            <div key={item.key} role="separator" className="mx-4 mt-4 mb-1 flex items-center gap-3">
+              <span className="h-px flex-1 bg-border" />
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{item.label}</span>
+              <span className="h-px flex-1 bg-border" />
+            </div>
+          ) : (
+            <MessageItem
+              key={item.key}
+              message={item.message}
+              grouped={item.grouped}
+              currentUserId={currentUserId}
+              canModerate={canModerate}
+              highlight={searching ? query.trim() : undefined}
+              flash={flashId === item.message.id}
+              onEdit={onEdit}
+              onRequestDelete={onRequestDelete}
+              onRetry={onRetry}
+              onDiscard={onDiscard}
+            />
+          ),
+        )}
       </div>
 
-      {/* Jump to present */}
-      {!atBottom && (
+      {!atBottom && newCount > 0 && (
         <button
-          onClick={jumpToBottom}
-          className="absolute bottom-4 right-4 bg-primary text-primary-foreground text-xs px-3 py-1.5 rounded-full shadow-lg hover:bg-primary/90 transition-colors"
+          type="button"
+          onClick={() => { scrollToBottom('smooth'); setNewCount(0); }}
+          className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-primary/50 bg-card px-3 py-1.5 text-xs font-medium text-primary shadow-lg transition-colors hover:bg-nexus-light"
         >
-          Jump to present ↓
+          <ArrowDown className="h-3.5 w-3.5" />
+          New messages{newCount > 1 ? ` (${newCount})` : ''}
         </button>
       )}
     </div>
   );
 };
 
-// ── Message input ─────────────────────────────────────────────────────────────
+// ── Message input ────────────────────────────────────────────────────────────
 const MessageInput: React.FC<{
   channelName: string;
-  sendMessage: (content: string) => Promise<void>;
-  sending: boolean;
-}> = ({ channelName, sendMessage, sending }) => {
-  const { selectedChannelId } = useApp();
+  disabled: boolean;
+  sendMessage: (content: string) => Promise<boolean>;
+}> = ({ channelName, disabled, sendMessage }) => {
   const [value, setValue] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const MAX = 2000;
 
-  const handleSend = async () => {
-    if (!value.trim() || sending) return;
+  const canSend = value.trim().length > 0 && !disabled;
+
+  const handleSend = () => {
+    if (!canSend) return;
     const content = value;
     setValue('');
-    await sendMessage(content);
+    void sendMessage(content);
+    textareaRef.current?.focus();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       handleSend();
     }
   };
 
-  // Auto-grow textarea
   useEffect(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
-      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 120)}px`;
-    }
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [value]);
 
-  const overLimit = value.length > 1800;
+  const remaining = MAX_MESSAGE_LENGTH - value.length;
 
   return (
-    <div className="px-4 pb-4">
-      <div className="flex items-end gap-2 bg-nexus-light rounded-lg px-3 py-2">
+    <div className="px-4 pb-4 pt-1 flex-shrink-0">
+      <div className="flex items-end gap-2 rounded-lg border border-border bg-nexus-darkest px-3 py-2 transition-shadow focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-primary/40">
         <textarea
           ref={textareaRef}
           value={value}
-          onChange={e => setValue(e.target.value.slice(0, MAX))}
+          onChange={e => setValue(e.target.value.slice(0, MAX_MESSAGE_LENGTH))}
           onKeyDown={handleKeyDown}
           placeholder={`Message #${channelName}`}
-          disabled={!selectedChannelId || sending}
+          aria-label={`Message #${channelName}`}
+          disabled={disabled}
           rows={1}
-          className="flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none resize-none leading-5 max-h-[120px] overflow-y-auto"
+          className="max-h-40 flex-1 resize-none overflow-y-auto bg-transparent text-sm leading-6 text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
         />
-        <div className="flex items-center gap-2 flex-shrink-0">
-          {overLimit && (
-            <span className={`text-xs ${value.length >= MAX ? 'text-destructive' : 'text-nexus-yellow'}`}>
-              {MAX - value.length}
+        <div className="flex flex-shrink-0 items-center gap-2 pb-0.5">
+          {value.length >= COUNTER_FROM && (
+            <span
+              aria-live="polite"
+              className={`text-xs tabular-nums ${remaining <= 0 ? 'text-destructive' : remaining <= 100 ? 'text-nexus-yellow' : 'text-muted-foreground'}`}
+            >
+              {remaining}
             </span>
           )}
           <button
+            type="button"
             onClick={handleSend}
-            disabled={!value.trim() || sending || !selectedChannelId}
-            className="text-primary hover:text-primary/80 disabled:text-muted-foreground/30 transition-colors"
+            disabled={!canSend}
+            aria-label="Send message"
+            title="Send (Enter)"
+            className="rounded-md p-1.5 text-primary transition-colors hover:bg-primary/10 disabled:text-muted-foreground/40 disabled:hover:bg-transparent"
           >
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
-              <path d="M3.478 2.405a.75.75 0 00-.926.94l2.432 7.905H13.5a.75.75 0 010 1.5H4.984l-2.432 7.905a.75.75 0 00.926.94 60.519 60.519 0 0018.445-8.986.75.75 0 000-1.218A60.517 60.517 0 003.478 2.405z" />
-            </svg>
+            <SendHorizontal className="h-5 w-5" />
           </button>
         </div>
       </div>
+      <p className="mt-1 px-1 text-[10px] text-muted-foreground/60 hidden sm:block">
+        Enter to send · Shift+Enter for a new line · **bold** *italic* `code`
+      </p>
     </div>
   );
 };
 
-// ── Main ChatArea ─────────────────────────────────────────────────────────────
+// ── Main ChatArea ────────────────────────────────────────────────────────────
 const ChatArea: React.FC = () => {
-  const { selectedChannelId, selectedServerId, toggleMembersSidebar, activeVoiceChannelId, setActiveVoiceChannel } = useApp();
+  const {
+    selectedChannelId, selectedServerId, showMembersSidebar, toggleMembersSidebar,
+    activeVoiceChannelId, setActiveVoiceChannel,
+  } = useApp();
   const { user } = useAuth();
   const { channels } = useChannels(selectedServerId);
+  const { myRole } = useMembers(selectedServerId);
   const channel = channels.find(c => c.id === selectedChannelId);
-  const { messages, loading, sendMessage, sending, editMessage, deleteMessage } = useMessages(selectedChannelId);
+  const {
+    messages, loading, sendMessage, retryMessage, discardMessage, editMessage, deleteMessage,
+  } = useMessages(selectedChannelId);
 
-  // If the user is in a voice channel and that voice channel is selected, show Jitsi
+  const [query, setQuery] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<LocalMessage | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  // A search never leaks from one channel to another
+  useEffect(() => { setQuery(''); }, [selectedChannelId]);
+
   const voiceChannel = activeVoiceChannelId ? channels.find(c => c.id === activeVoiceChannelId) : null;
 
   const handleLeaveVoice = async () => {
@@ -351,7 +300,6 @@ const ChatArea: React.FC = () => {
     setActiveVoiceChannel(null);
   };
 
-  // Show Jitsi panel when user is in a voice channel and it's the selected channel
   if (voiceChannel && selectedChannelId === activeVoiceChannelId) {
     const displayName = user?.email?.split('@')[0] ?? 'User';
     return (
@@ -374,52 +322,105 @@ const ChatArea: React.FC = () => {
     );
   }
 
+  const q = query.trim().toLowerCase();
+  const resultCount = q
+    ? messages.filter(m => m.content.toLowerCase().includes(q) || (m.profiles?.username ?? '').toLowerCase().includes(q)).length
+    : 0;
+
   return (
     <div className="flex-1 flex flex-col bg-background min-w-0 min-h-0">
       {/* Channel header */}
-      <div className="h-12 min-h-[48px] px-4 flex items-center gap-3 border-b border-border/50 shadow-sm flex-shrink-0">
-        <Hash className="w-5 h-5 text-muted-foreground" />
-        <span className="font-semibold text-foreground text-sm">{channel.name}</span>
+      <header className="h-12 min-h-[48px] px-4 flex items-center gap-3 border-b border-border flex-shrink-0">
+        <Hash className="w-5 h-5 text-primary" aria-hidden="true" />
+        <h1 className="font-semibold text-foreground text-sm">{channel.name}</h1>
         {channel.topic && (
           <>
-            <div className="w-px h-5 bg-border" />
-            <span className="text-xs text-muted-foreground truncate">{channel.topic}</span>
+            <div className="hidden md:block w-px h-5 bg-border" />
+            <span className="hidden md:block text-xs text-muted-foreground truncate" title={channel.topic}>{channel.topic}</span>
           </>
         )}
-        <div className="ml-auto flex items-center gap-3">
-          <button className="text-muted-foreground hover:text-foreground transition-colors"><Bell className="w-4 h-4" /></button>
-          <button className="text-muted-foreground hover:text-foreground transition-colors"><Pin className="w-4 h-4" /></button>
-          <button onClick={toggleMembersSidebar} className="text-muted-foreground hover:text-foreground transition-colors"><Users className="w-4 h-4" /></button>
+        <div className="ml-auto flex items-center gap-2">
           <div className="relative">
-            <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
-            <input className="bg-nexus-darkest rounded-md pl-7 pr-2 py-1 text-xs text-foreground w-36 placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-primary/50" placeholder="Search" />
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            <input
+              ref={searchRef}
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Escape') { setQuery(''); searchRef.current?.blur(); } }}
+              placeholder="Search messages"
+              aria-label="Search messages in this channel"
+              className="w-36 rounded-md border border-border bg-nexus-darkest py-1 pl-7 pr-7 text-xs text-foreground transition-[width] placeholder:text-muted-foreground/60 focus:w-56 focus:border-primary/60 focus:outline-none focus:ring-1 focus:ring-primary/40"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => { setQuery(''); searchRef.current?.focus(); }}
+                aria-label="Clear search"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
+          {q && (
+            <span className="hidden sm:inline text-xs text-muted-foreground tabular-nums" role="status">
+              {resultCount} {resultCount === 1 ? 'result' : 'results'}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={toggleMembersSidebar}
+            aria-pressed={showMembersSidebar}
+            title={showMembersSidebar ? 'Hide member list' : 'Show member list'}
+            aria-label={showMembersSidebar ? 'Hide member list' : 'Show member list'}
+            className={`rounded-md p-1.5 transition-colors hover:bg-nexus-light ${showMembersSidebar ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}
+          >
+            <Users className="h-4 w-4" />
+          </button>
         </div>
-      </div>
+      </header>
 
-      {/* Messages */}
       <MessageList
+        key={channel.id}
         channelName={channel.name}
         channelTopic={channel.topic}
         messages={messages}
         loading={loading}
-        editMessage={editMessage}
-        deleteMessage={deleteMessage}
+        query={query}
+        currentUserId={user?.id ?? ''}
+        canModerate={isStaff(myRole)}
+        onEdit={editMessage}
+        onRequestDelete={setDeleteTarget}
+        onRetry={retryMessage}
+        onDiscard={discardMessage}
       />
 
-      {/* Typing indicator placeholder */}
-      <div className="px-4 h-6 flex items-center flex-shrink-0">
-        <div className="flex items-center gap-1">
-          <div className="flex gap-0.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/40" style={{ animation: 'nexus-typing 1.4s ease-in-out infinite' }} />
-            <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/40" style={{ animation: 'nexus-typing 1.4s ease-in-out 0.2s infinite' }} />
-            <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/40" style={{ animation: 'nexus-typing 1.4s ease-in-out 0.4s infinite' }} />
-          </div>
-        </div>
-      </div>
+      <MessageInput key={channel.id} channelName={channel.name} disabled={!user} sendMessage={sendMessage} />
 
-      {/* Input */}
-      <MessageInput channelName={channel.name} sendMessage={sendMessage} sending={sending} />
+      <AlertDialog open={!!deleteTarget} onOpenChange={open => { if (!open) setDeleteTarget(null); }}>
+        <AlertDialogContent className="bg-card border-border">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete message</AlertDialogTitle>
+            <AlertDialogDescription>
+              This can't be undone. The message will be permanently deleted.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {deleteTarget && (
+            <blockquote className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border bg-nexus-darkest px-3 py-2 text-sm text-foreground/80">
+              {trimMessageContent(deleteTarget.content).slice(0, 400)}
+            </blockquote>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => { if (deleteTarget) void deleteMessage(deleteTarget.id); setDeleteTarget(null); }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 };

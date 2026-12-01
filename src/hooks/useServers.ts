@@ -1,23 +1,25 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
+import { useApp } from '@/contexts/AppContext';
 import { toast } from 'sonner';
 import { errorMessage } from '@/lib/errors';
 import type { ServerRow } from '@/types/database';
 
 export function useServers() {
   const { user } = useAuth();
+  const { serversVersion } = useApp();
+  const userId = user?.id;
   const [servers, setServers] = useState<ServerRow[]>([]);
   const [loading, setLoading] = useState(true);
 
   const fetchServers = useCallback(async () => {
-    if (!user) return;
-    setLoading(true);
+    if (!userId) return;
     try {
       const { data, error } = await supabase
         .from('server_members')
         .select('servers(*)')
-        .eq('user_id', user.id);
+        .eq('user_id', userId);
 
       if (error) throw error;
 
@@ -31,7 +33,7 @@ export function useServers() {
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [userId]);
 
   const createServer = useCallback(async (name: string, iconUrl?: string) => {
     if (!user) {
@@ -101,23 +103,24 @@ export function useServers() {
     }
   }, [user, servers]);
 
+  // Refetch on mount, and whenever a settings dialog reports a change (rename, icon, delete)
   useEffect(() => {
     fetchServers();
-  }, [fetchServers]);
+  }, [fetchServers, serversVersion]);
 
   // Real-time subscription for server_members changes
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
     const sub = supabase
       .channel('server_members_changes')
       .on('postgres_changes',
-        { event: '*', schema: 'public', table: 'server_members', filter: `user_id=eq.${user.id}` },
+        { event: '*', schema: 'public', table: 'server_members', filter: `user_id=eq.${userId}` },
         () => { fetchServers(); }
       )
       .subscribe();
 
     return () => { supabase.removeChannel(sub); };
-  }, [user, fetchServers]);
+  }, [userId, fetchServers]);
 
   return { servers, loading, createServer, deleteServer, refetch: fetchServers };
 }

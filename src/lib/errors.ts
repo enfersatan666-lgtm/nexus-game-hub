@@ -8,3 +8,78 @@ export function errorMessage(err: unknown, fallback = 'Unknown error'): string {
   if (typeof err === 'string') return err;
   return fallback;
 }
+
+/**
+ * Message d'erreur lisible (anglais) pour l'utilisateur final : traduit les erreurs
+ * Postgres / Storage / reseau les plus courantes, sinon retombe sur errorMessage().
+ */
+export function friendlyError(err: unknown, fallback = 'Something went wrong. Please try again.'): string {
+  const raw = errorMessage(err, '');
+  const code = typeof err === 'object' && err !== null && 'code' in err
+    ? String((err as { code?: unknown }).code ?? '')
+    : '';
+  const lower = raw.toLowerCase();
+
+  if (code === '23505' || lower.includes('duplicate key')) {
+    return 'That username and tag combination is already taken. Try a different username.';
+  }
+  if (code === '23514' || lower.includes('violates check constraint')) {
+    return 'One of the values is too long or not allowed.';
+  }
+  if (lower.includes('bucket not found')) {
+    return 'The "avatars" storage bucket does not exist yet. Ask an admin to run the latest database migration (0002_fix_avatars.sql).';
+  }
+  if (lower.includes('row-level security') || lower.includes('row level security') || code === '42501') {
+    return 'Permission denied. You are not allowed to do this, or the storage policies are missing (run migration 0002_fix_avatars.sql).';
+  }
+  if (lower.includes('mime type') || lower.includes('not supported')) {
+    return 'This file type is not supported. Use PNG, JPEG, WebP or GIF.';
+  }
+  if (lower.includes('exceeded the maximum allowed size') || lower.includes('payload too large') || lower.includes('too large')) {
+    return 'This file is too large. The maximum size is 5 MB.';
+  }
+  if (lower.includes('failed to fetch') || lower.includes('networkerror') || lower.includes('network request failed')) {
+    return 'Network error. Check your connection and try again.';
+  }
+  return raw || fallback;
+}
+
+// ---------------------------------------------------------------- IMAGES
+
+export const IMAGE_MAX_BYTES = 5 * 1024 * 1024; // = file_size_limit du bucket "avatars"
+export const IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
+export const IMAGE_ACCEPT = IMAGE_MIME_TYPES.join(',');
+
+const MIME_TO_EXT: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+};
+
+/** Toutes les extensions possibles (pour nettoyer les anciens fichiers apres changement de format). */
+export const IMAGE_EXTENSIONS = ['png', 'jpg', 'webp', 'gif'] as const;
+
+/** Extension de stockage deduite du type MIME (jamais du nom de fichier). */
+export function imageExtension(file: Pick<File, 'type'>): string {
+  return MIME_TO_EXT[file.type] ?? 'png';
+}
+
+/** Retourne un message d'erreur anglais, ou null si le fichier est valide. */
+export function validateImageFile(file: File): string | null {
+  if (!(IMAGE_MIME_TYPES as readonly string[]).includes(file.type)) {
+    return 'Unsupported file type. Please choose a PNG, JPEG, WebP or GIF image.';
+  }
+  if (file.size === 0) return 'This file is empty.';
+  if (file.size > IMAGE_MAX_BYTES) {
+    const mb = (file.size / (1024 * 1024)).toFixed(1);
+    return `This image is ${mb} MB. The maximum allowed size is 5 MB.`;
+  }
+  return null;
+}
+
+/** Ajoute ?v=<timestamp> pour contourner le cache navigateur/CDN (meme chemin reutilise). */
+export function withCacheBust(url: string, version: number = Date.now()): string {
+  const base = url.split('?')[0];
+  return `${base}?v=${version}`;
+}

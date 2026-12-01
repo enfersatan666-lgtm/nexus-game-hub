@@ -26,7 +26,7 @@ const AppLayout: React.FC = () => {
   }, [channelsOpen]);
 
   return (
-    <div className="nexus-mesh nexus-grain h-screen w-screen flex gap-3 p-3 overflow-hidden">
+    <div className="nexus-mesh h-screen w-screen flex gap-3 p-3 overflow-hidden">
       <ServerSidebar
         onOpenSettings={() => setSettingsOpen(true)}
         onToggleChannels={() => setChannelsOpen(p => !p)}

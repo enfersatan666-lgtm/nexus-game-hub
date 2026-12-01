@@ -246,3 +246,7 @@ export function useRoles(serverId: string | null) {
 }
 
 export type RolesApi = ReturnType<typeof useRoles>;
+
+/** True when the current user can assign at least one custom role. */
+export const hasAssignableRoles = (api: RolesApi): boolean =>
+  api.canManageRoles && api.customRoles.some(r => api.canAssignRole(r));

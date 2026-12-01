@@ -1,12 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Ban } from 'lucide-react';
 import { isHexColor } from '@/lib/permissionCompute';
-import { inputCls, labelCls } from './styles';
-
-export const ROLE_COLOR_PRESETS = [
-  '#00e5ff', '#3b82f6', '#8b5cf6', '#d946ef', '#ec4899', '#ef4444',
-  '#f97316', '#eab308', '#22c55e', '#14b8a6', '#94a3b8', '#f5f5f5',
-];
+import { inputCls, labelCls, ROLE_COLOR_PRESETS } from './styles';
 
 interface Props {
   value: string | null;

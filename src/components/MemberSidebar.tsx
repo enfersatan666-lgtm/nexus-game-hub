@@ -10,8 +10,8 @@ import {
   ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem,
   ContextMenuSeparator, ContextMenuSub, ContextMenuSubTrigger, ContextMenuSubContent,
 } from '@/components/ui/context-menu';
-import { useRoles, type RolesApi } from '@/hooks/useRoles';
-import { MemberRolesSubmenu, hasAssignableRoles } from '@/components/roles/MemberRolesControls';
+import { useRoles, hasAssignableRoles, type RolesApi } from '@/hooks/useRoles';
+import { MemberRolesSubmenu } from '@/components/roles/MemberRolesControls';
 import { buildMemberColorMap, highestHoistedRole, isHexColor } from '@/lib/permissionCompute';
 import type { MemberWithProfile, MemberRole } from '@/types/database';
 
@@ -126,16 +126,17 @@ const MemberSidebar: React.FC = () => {
   );
 
   // Sections: one per hoisted role (highest position first), then the legacy base-role groups for everyone else.
+  const { roles: allRoles, customRoles, roleIdsOf } = rolesApi;
   const grouped = useMemo(() => {
     const byName = (a: MemberWithProfile, b: MemberWithProfile) =>
       (a.profiles?.username ?? '').localeCompare(b.profiles?.username ?? '');
     const hoistedOf = new Map<string, string>(); // userId -> role id
     for (const m of members) {
-      const r = highestHoistedRole(rolesApi.roles, rolesApi.roleIdsOf(m.user_id));
+      const r = highestHoistedRole(allRoles, roleIdsOf(m.user_id));
       if (r) hoistedOf.set(m.user_id, r.id);
     }
     const sections: { key: string; label: string; color?: string | null; items: MemberWithProfile[] }[] = [];
-    for (const r of rolesApi.customRoles.filter(x => x.hoist)) {
+    for (const r of customRoles.filter(x => x.hoist)) {
       const items = members.filter(m => hoistedOf.get(m.user_id) === r.id).sort(byName);
       if (items.length > 0) sections.push({ key: `role:${r.id}`, label: r.name, color: r.color, items });
     }
@@ -145,7 +146,7 @@ const MemberSidebar: React.FC = () => {
       if (items.length > 0) sections.push({ key: g.role, label: g.label, items });
     }
     return sections;
-  }, [members, rolesApi.roles, rolesApi.customRoles, rolesApi.roleIdsOf]);
+  }, [members, allRoles, customRoles, roleIdsOf]);
 
   if (!showMembersSidebar) return null;
 

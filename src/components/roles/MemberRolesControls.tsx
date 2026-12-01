@@ -4,12 +4,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import {
   ContextMenuCheckboxItem, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger,
 } from '@/components/ui/context-menu';
-import type { RolesApi } from '@/hooks/useRoles';
+import { hasAssignableRoles, type RolesApi } from '@/hooks/useRoles';
 import RoleDot from './RoleDot';
-
-/** True when the current user can assign at least one custom role. */
-export const hasAssignableRoles = (api: RolesApi): boolean =>
-  api.canManageRoles && api.customRoles.some(r => api.canAssignRole(r));
 
 /** Coloured chips of a member's custom roles. */
 export const MemberRoleChips: React.FC<{ api: RolesApi; userId: string }> = ({ api, userId }) => {

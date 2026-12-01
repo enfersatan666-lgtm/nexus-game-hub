@@ -65,7 +65,7 @@ export interface VoiceSessionState {
   deafened: boolean;
   participants: ParticipantInfo[];
   peerStatus: Record<string, PeerStatus>;
-  speaking: ReadonlySet<string>;
+  speaking: Set<string>;
   /** Video streams by userId (local + remote). Only meaningful when the participant's `video` is set. */
   videos: Record<string, MediaStream>;
   inputs: DeviceOption[];
@@ -85,7 +85,7 @@ interface PeerMedia {
   audioEl: SinkAudio | null;
 }
 
-const EMPTY_SET: ReadonlySet<string> = new Set();
+const EMPTY_SET: Set<string> = new Set();
 
 const initialState = (): VoiceSessionState => ({
   channelId: null, phase: 'idle', signalingError: null,

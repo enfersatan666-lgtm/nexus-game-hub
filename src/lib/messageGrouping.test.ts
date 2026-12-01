@@ -92,7 +92,8 @@ describe('unread divider in the timeline', () => {
     const items = groupMessages(
       [msg('1', 'a', at(1, 10, 0)), msg('2', 'a', at(1, 10, 1))], { now: NOW, unreadBeforeId: '2' });
     expect(items.map(i => i.type)).toEqual(['day', 'message', 'unread', 'message']);
-    expect(items[3].type === 'message' && items[3].grouped).toBe(false);
+    const last = items[3];
+    expect(last.type === 'message' && last.grouped).toBe(false);
   });
 });
 

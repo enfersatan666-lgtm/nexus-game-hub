@@ -1,10 +1,13 @@
 import React from 'react';
+import { countGraphemes, isUnicodeEmojiOnly, JUMBO_MAX_EMOJIS, type EmojiMap } from '@/lib/emoji';
 
 /**
  * Minimal, safe inline markdown renderer. Produces React elements only (no
  * dangerouslySetInnerHTML), so message content can never inject markup.
  *
- * Supported: ```code block```, `inline code`, **bold**, *italic*, http(s) links.
+ * Supported: ```code block```, `inline code`, **bold**, *italic*, http(s) links,
+ * and ':name:' custom emojis (only when an emoji map is supplied; the image URL
+ * always comes from the map, never from the message text).
  */
 
 export type MdNode =
@@ -13,7 +16,8 @@ export type MdNode =
   | { type: 'codeblock'; value: string; lang: string | null }
   | { type: 'bold'; children: MdNode[] }
   | { type: 'italic'; children: MdNode[] }
-  | { type: 'link'; href: string; value: string };
+  | { type: 'link'; href: string; value: string }
+  | { type: 'emoji'; name: string; url: string };
 
 const URL_RE = /https?:\/\/[^\s<>"']+/y;
 const TRAILING_PUNCT = /[.,;:!?)\]}'"]+$/;
@@ -35,8 +39,10 @@ function pushText(nodes: MdNode[], value: string) {
   else nodes.push({ type: 'text', value });
 }
 
+const EMOJI_RE = /:([a-z0-9_]{2,32}):/y;
+
 /** Parses inline markup (no code blocks). */
-export function parseInline(src: string): MdNode[] {
+export function parseInline(src: string, emojis?: EmojiMap): MdNode[] {
   const nodes: MdNode[] = [];
   let i = 0;
   while (i < src.length) {
@@ -56,7 +62,7 @@ export function parseInline(src: string): MdNode[] {
     if (ch === '*' && src[i + 1] === '*') {
       const end = src.indexOf('**', i + 2);
       if (end > i + 2) {
-        nodes.push({ type: 'bold', children: parseInline(src.slice(i + 2, end)) });
+        nodes.push({ type: 'bold', children: parseInline(src.slice(i + 2, end), emojis) });
         i = end + 2;
         continue;
       }
@@ -72,7 +78,7 @@ export function parseInline(src: string): MdNode[] {
         break;
       }
       if (found > -1) {
-        nodes.push({ type: 'italic', children: parseInline(src.slice(i + 1, found)) });
+        nodes.push({ type: 'italic', children: parseInline(src.slice(i + 1, found), emojis) });
         i = found + 1;
         continue;
       }
@@ -94,6 +100,18 @@ export function parseInline(src: string): MdNode[] {
       }
     }
 
+    // custom emoji :name:
+    if (ch === ':' && emojis && emojis.size > 0) {
+      EMOJI_RE.lastIndex = i;
+      const m = EMOJI_RE.exec(src);
+      const url = m ? emojis.get(m[1]) : undefined;
+      if (m && url) {
+        nodes.push({ type: 'emoji', name: m[1], url });
+        i += m[0].length;
+        continue;
+      }
+    }
+
     pushText(nodes, ch);
     i += 1;
   }
@@ -101,13 +119,13 @@ export function parseInline(src: string): MdNode[] {
 }
 
 /** Parses full content: fenced code blocks first, then inline markup. */
-export function parseMarkdown(content: string): MdNode[] {
+export function parseMarkdown(content: string, emojis?: EmojiMap): MdNode[] {
   const nodes: MdNode[] = [];
   const fence = /```([\s\S]*?)```/g;
   let last = 0;
   let m: RegExpExecArray | null;
   while ((m = fence.exec(content)) !== null) {
-    if (m.index > last) pushSegment(nodes, content.slice(last, m.index), false, true);
+    if (m.index > last) pushSegment(nodes, content.slice(last, m.index), false, true, emojis);
     let body = m[1];
     let lang: string | null = null;
     const langMatch = body.match(/^([A-Za-z0-9_+-]+)\n/);
@@ -116,17 +134,17 @@ export function parseMarkdown(content: string): MdNode[] {
     nodes.push({ type: 'codeblock', value: body, lang });
     last = m.index + m[0].length;
   }
-  if (last < content.length) pushSegment(nodes, content.slice(last), true, false);
+  if (last < content.length) pushSegment(nodes, content.slice(last), true, false, emojis);
   return nodes;
 }
 
 /** Adds inline nodes for a text segment, stripping the single newline adjoining a code block. */
-function pushSegment(nodes: MdNode[], seg: string, afterBlock: boolean, beforeBlock: boolean) {
+function pushSegment(nodes: MdNode[], seg: string, afterBlock: boolean, beforeBlock: boolean, emojis?: EmojiMap) {
   let s = seg;
   if (afterBlock || nodes.length > 0) s = s.replace(/^\n/, '');
   if (beforeBlock) s = s.replace(/\n$/, '');
   if (!s) return;
-  nodes.push(...parseInline(s));
+  nodes.push(...parseInline(s, emojis));
 }
 
 // ── Rendering ────────────────────────────────────────────────────────────────
@@ -155,7 +173,7 @@ function highlightText(text: string, query: string | undefined, key: string): Re
   return parts;
 }
 
-function renderNodes(nodes: MdNode[], highlight: string | undefined, prefix: string): React.ReactNode[] {
+function renderNodes(nodes: MdNode[], highlight: string | undefined, prefix: string, jumbo = false): React.ReactNode[] {
   return nodes.map((node, i) => {
     const key = `${prefix}${i}`;
     switch (node.type) {
@@ -174,9 +192,21 @@ function renderNodes(nodes: MdNode[], highlight: string | undefined, prefix: str
           </pre>
         );
       case 'bold':
-        return <strong key={key} className="font-semibold text-foreground">{renderNodes(node.children, highlight, `${key}.`)}</strong>;
+        return <strong key={key} className="font-semibold text-foreground">{renderNodes(node.children, highlight, `${key}.`, jumbo)}</strong>;
       case 'italic':
-        return <em key={key}>{renderNodes(node.children, highlight, `${key}.`)}</em>;
+        return <em key={key}>{renderNodes(node.children, highlight, `${key}.`, jumbo)}</em>;
+      case 'emoji':
+        return (
+          <img
+            key={key}
+            src={node.url}
+            alt={`:${node.name}:`}
+            title={`:${node.name}:`}
+            draggable={false}
+            loading="lazy"
+            className={`inline-block object-contain align-[-0.3em] ${jumbo ? 'h-10 w-10' : 'h-6 w-6'}`}
+          />
+        );
       case 'link':
         return (
           <a
@@ -193,6 +223,34 @@ function renderNodes(nodes: MdNode[], highlight: string | undefined, prefix: str
   });
 }
 
-export function renderMarkdown(content: string, options: { highlight?: string } = {}): React.ReactNode[] {
-  return renderNodes(parseMarkdown(content), options.highlight, 'md');
+/**
+ * Emoji-only message (custom and/or unicode, at most JUMBO_MAX_EMOJIS) => bigger emojis.
+ */
+export function isJumbo(nodes: MdNode[]): boolean {
+  let count = 0;
+  let sawEmoji = false;
+  for (const n of nodes) {
+    if (n.type === 'emoji') { count += 1; sawEmoji = true; continue; }
+    if (n.type !== 'text') return false;
+    if (!n.value.trim()) continue;
+    if (!isUnicodeEmojiOnly(n.value)) return false;
+    count += countGraphemes(n.value);
+    sawEmoji = true;
+  }
+  return sawEmoji && count <= JUMBO_MAX_EMOJIS;
+}
+
+export function renderMarkdown(
+  content: string,
+  options: { highlight?: string; emojis?: EmojiMap } = {},
+): React.ReactNode[] {
+  const nodes = parseMarkdown(content, options.emojis);
+  if (isJumbo(nodes)) {
+    return [
+      <span key="jumbo" className="text-[2rem] leading-[2.5rem]">
+        {renderNodes(nodes, options.highlight, 'md', true)}
+      </span>,
+    ];
+  }
+  return renderNodes(nodes, options.highlight, 'md');
 }

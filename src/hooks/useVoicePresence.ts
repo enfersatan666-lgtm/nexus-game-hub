@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
+import { voiceSession } from '@/components/voice/voiceSession';
 
 export interface VoicePresenceEntry {
   channel_id: string;
@@ -79,6 +80,9 @@ export function useVoicePresenceCounts(serverId: string | null) {
 }
 
 export async function joinVoiceChannel(channelId: string, userId: string, username: string, avatarUrl: string | null) {
+  // Only one voice channel at a time: drop the live call of any other channel first
+  // (the new call is started by <VoicePanel> once the channel is shown).
+  if (voiceSession.channelId && voiceSession.channelId !== channelId) voiceSession.leave();
   // Remove any existing presence for this user first
   await supabase.from('voice_presence').delete().eq('user_id', userId);
   await supabase.from('voice_presence').insert({
@@ -90,5 +94,35 @@ export async function joinVoiceChannel(channelId: string, userId: string, userna
 }
 
 export async function leaveVoiceChannel(userId: string) {
+  // Stop the call synchronously (mic released, peers told "bye") before touching the database
+  voiceSession.leave();
   await supabase.from('voice_presence').delete().eq('user_id', userId);
+}
+
+/* ---- Cleanup when the window / tab goes away ---- */
+// A normal supabase-js request would be cancelled by the unload, so the last access token is cached
+// and the DELETE is sent with fetch(..., { keepalive: true }).
+let cachedToken: string | null = null;
+void supabase.auth.getSession().then(({ data }) => { cachedToken = data.session?.access_token ?? null; }).catch(() => {});
+supabase.auth.onAuthStateChange((_event, session) => { cachedToken = session?.access_token ?? null; });
+
+function cleanupOnUnload() {
+  const userId = voiceSession.userId;
+  if (!userId) return;
+  voiceSession.leave();
+  const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+  const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+  if (!url || !key || !cachedToken) return;
+  try {
+    void fetch(`${url}/rest/v1/voice_presence?user_id=eq.${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+      keepalive: true,
+      headers: { apikey: key, Authorization: `Bearer ${cachedToken}` },
+    }).catch(() => {});
+  } catch { /* best effort */ }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', cleanupOnUnload);
+  window.addEventListener('pagehide', cleanupOnUnload);
 }

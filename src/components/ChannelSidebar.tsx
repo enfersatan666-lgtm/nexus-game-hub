@@ -1,12 +1,13 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   Hash, Volume2, Megaphone, ChevronDown, Plus, Settings, Search, Mic, MicOff, Headphones,
-  VolumeX, PhoneOff, Users, UserPlus, X,
+  VolumeX, PhoneOff, Users, UserPlus, X, Lock,
 } from 'lucide-react';
 import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useChannels } from '@/hooks/useChannels';
 import { useVoicePresenceCounts, joinVoiceChannel, leaveVoiceChannel } from '@/hooks/useVoicePresence';
+import VoiceParticipants from '@/components/voice/VoiceParticipants';
 import { getInitials, getAvatarColor } from '@/data/mockData';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -14,6 +15,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import UserProfilePanel from '@/components/UserProfilePanel';
+import ChannelSettingsDialog from '@/components/roles/ChannelSettingsDialog';
+import { usePermissionResolver } from '@/hooks/usePermissions';
+import { useRoles } from '@/hooks/useRoles';
+import { PERM } from '@/lib/permissionBits';
+import { isPrivateChannel } from '@/lib/permissionCompute';
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { useVoiceControls } from '@/components/JitsiVoicePanel';
 import type { ChannelRow } from '@/types/database';
 
@@ -40,7 +47,7 @@ const SectionHeader: React.FC<{
   label: string;
   open: boolean;
   onToggle: () => void;
-  onAdd: () => void;
+  onAdd?: () => void;
   addLabel: string;
 }> = ({ label, open, onToggle, onAdd, addLabel }) => (
   <div className="flex items-center gap-1 px-1 py-1 group/section">
@@ -52,22 +59,59 @@ const SectionHeader: React.FC<{
       <ChevronDown className={`w-3 h-3 transition-transform duration-200 ${open ? '' : '-rotate-90'}`} />
       <span className="truncate">{label}</span>
     </button>
-    <button
-      type="button"
-      onClick={onAdd}
-      aria-label={addLabel}
-      title={addLabel}
-      className="w-5 h-5 rounded-md flex items-center justify-center text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors nexus-press"
-    >
-      <Plus className="w-3.5 h-3.5" />
-    </button>
+    {onAdd && (
+      <button
+        type="button"
+        onClick={onAdd}
+        aria-label={addLabel}
+        title={addLabel}
+        className="w-5 h-5 rounded-md flex items-center justify-center text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors nexus-press"
+      >
+        <Plus className="w-3.5 h-3.5" />
+      </button>
+    )}
   </div>
 );
+
+/** Row wrapper: hover gear (MANAGE_CHANNELS only) + right-click menu opening the channel settings. */
+const ChannelRowShell: React.FC<{
+  channel: ChannelRow;
+  canManage: boolean;
+  onOpenSettings: (id: string) => void;
+  children: React.ReactNode;
+}> = ({ channel, canManage, onOpenSettings, children }) => {
+  if (!canManage) return <>{children}</>;
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <div className="relative group/ch">
+          {children}
+          <button
+            type="button"
+            onClick={() => onOpenSettings(channel.id)}
+            aria-label={`Edit channel ${channel.name}`}
+            title="Edit channel"
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md flex items-center justify-center text-muted-foreground opacity-0 group-hover/ch:opacity-100 focus-visible:opacity-100 hover:text-primary hover:bg-primary/10 transition-opacity"
+          >
+            <Settings className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent className="w-48 bg-nexus-darkest border-border/50">
+        <ContextMenuItem onSelect={() => onOpenSettings(channel.id)}>Edit channel</ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+};
 
 const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenServerSettings }) => {
   const { selectedServerId, selectedChannelId, setSelectedChannel, currentUserProfile, activeVoiceChannelId, setActiveVoiceChannel } = useApp();
   const { user: authUser } = useAuth();
-  const { channels, loading, createChannel } = useChannels(selectedServerId);
+  const { channels: allChannels, loading, createChannel, refetch: refetchChannels } = useChannels(selectedServerId);
+  const perms = usePermissionResolver(selectedServerId);
+  const rolesApi = useRoles(selectedServerId);
+  const canManageChannels = perms.server.can(PERM.MANAGE_CHANNELS);
+  const [settingsChannelId, setSettingsChannelId] = useState<string | null>(null);
   const { counts: voiceCounts } = useVoicePresenceCounts(selectedServerId);
   const { muted, deafened, toggleMute, toggleDeafen } = useVoiceControls();
   const [textOpen, setTextOpen] = useState(true);
@@ -107,6 +151,31 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
     });
   }, [selectedServerId]);
 
+  // Hide channels the user cannot view (RLS already filters the list; this also covers live permission changes).
+  const channels = useMemo(
+    () => (perms.loading ? allChannels : allChannels.filter(c => perms.channel(c.id).can(PERM.VIEW_CHANNELS))),
+    [allChannels, perms],
+  );
+  const isPrivate = (id: string) => isPrivateChannel(rolesApi.overwrites, rolesApi.everyoneRole?.id, id);
+  const settingsChannel = allChannels.find(c => c.id === settingsChannelId) ?? null;
+
+  // Channels hidden by RLS only come back after a refetch when permissions change.
+  const accessKey = `${rolesApi.overwrites.length}|${rolesApi.myRoleIds.join(',')}|${rolesApi.roles.map(r => `${r.id}:${r.permissions}`).join(',')}`;
+  const lastAccessKey = useRef(accessKey);
+  useEffect(() => {
+    if (lastAccessKey.current === accessKey) return;
+    lastAccessKey.current = accessKey;
+    if (!rolesApi.loading) void refetchChannels();
+  }, [accessKey, rolesApi.loading, refetchChannels]);
+
+  // Leave a channel that became invisible.
+  useEffect(() => {
+    if (!perms.loading && selectedChannelId && allChannels.some(c => c.id === selectedChannelId)
+        && !perms.channel(selectedChannelId).can(PERM.VIEW_CHANNELS)) {
+      setSelectedChannel(null);
+    }
+  }, [perms, selectedChannelId, allChannels, setSelectedChannel]);
+
   const q = query.trim().toLowerCase();
   const matches = (c: ChannelRow) => !q || c.name.toLowerCase().includes(q);
   const textChannels = useMemo(() => channels.filter(c => (c.type === 'text' || c.type === 'announcement') && matches(c)), [channels, q]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -127,6 +196,7 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
 
   const handleJoinVoice = async (ch: ChannelRow) => {
     if (!authUser) return;
+    if (activeVoiceChannelId !== ch.id && !perms.channel(ch.id).can(PERM.CONNECT)) return;
     if (activeVoiceChannelId === ch.id) {
       await leaveVoiceChannel(authUser.id);
       setActiveVoiceChannel(null);
@@ -162,7 +232,9 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
   const dropdownItems: { label: string; icon: React.ReactNode; onClick: () => void }[] = [
     { label: 'Invite people', icon: <UserPlus className="w-4 h-4" />, onClick: () => { setDropdownOpen(false); onOpenServerSettings?.(); } },
     { label: 'Server settings', icon: <Settings className="w-4 h-4" />, onClick: () => { setDropdownOpen(false); onOpenServerSettings?.(); } },
-    { label: 'Create channel', icon: <Hash className="w-4 h-4" />, onClick: () => { setDropdownOpen(false); openCreate('text'); } },
+    ...(canManageChannels
+      ? [{ label: 'Create channel', icon: <Hash className="w-4 h-4" />, onClick: () => { setDropdownOpen(false); openCreate('text'); } }]
+      : []),
   ];
 
   const noResults = !loading && q && textChannels.length === 0 && voiceChannels.length === 0;
@@ -233,20 +305,22 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
               {/* Text channels */}
               {(!q || textChannels.length > 0) && (
                 <div>
-                  <SectionHeader label="Text channels" open={textOpen} onToggle={() => setTextOpen(p => !p)} onAdd={() => openCreate('text')} addLabel="Create text channel" />
+                  <SectionHeader label="Text channels" open={textOpen} onToggle={() => setTextOpen(p => !p)} onAdd={canManageChannels ? () => openCreate('text') : undefined} addLabel="Create text channel" />
                   {textOpen && textChannels.map(ch => {
                     const active = ch.id === selectedChannelId;
                     return (
-                      <button
-                        key={ch.id}
-                        onClick={() => setSelectedChannel(ch.id)}
-                        data-active={active}
-                        aria-current={active ? 'page' : undefined}
-                        className={`nexus-row group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm ${active ? 'font-medium' : 'text-muted-foreground hover:text-foreground'}`}
-                      >
-                        <ChannelIcon type={ch.type} className={`w-4 h-4 flex-shrink-0 ${active ? 'text-primary' : ''}`} />
-                        <span className="truncate">{ch.name}</span>
-                      </button>
+                      <ChannelRowShell key={ch.id} channel={ch} canManage={canManageChannels} onOpenSettings={setSettingsChannelId}>
+                        <button
+                          onClick={() => setSelectedChannel(ch.id)}
+                          data-active={active}
+                          aria-current={active ? 'page' : undefined}
+                          className={`nexus-row group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm ${canManageChannels ? 'pr-8' : ''} ${active ? 'font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+                        >
+                          <ChannelIcon type={ch.type} className={`w-4 h-4 flex-shrink-0 ${active ? 'text-primary' : ''}`} />
+                          <span className="truncate flex-1 text-left">{ch.name}</span>
+                          {isPrivate(ch.id) && <Lock className="w-3 h-3 flex-shrink-0 text-muted-foreground" aria-label="Private channel" />}
+                        </button>
+                      </ChannelRowShell>
                     );
                   })}
                 </div>
@@ -255,29 +329,40 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
               {/* Voice channels */}
               {(!q || voiceChannels.length > 0) && (
                 <div>
-                  <SectionHeader label="Voice channels" open={voiceOpen} onToggle={() => setVoiceOpen(p => !p)} onAdd={() => openCreate('voice')} addLabel="Create voice channel" />
+                  <SectionHeader label="Voice channels" open={voiceOpen} onToggle={() => setVoiceOpen(p => !p)} onAdd={canManageChannels ? () => openCreate('voice') : undefined} addLabel="Create voice channel" />
                   {voiceOpen && voiceChannels.map(ch => {
                     const isActive = activeVoiceChannelId === ch.id;
                     const count = voiceCounts[ch.id] ?? 0;
+                    const canConnect = perms.channel(ch.id).can(PERM.CONNECT);
+                    const blocked = !isActive && !canConnect;
                     return (
-                      <button
-                        key={ch.id}
-                        onClick={() => handleJoinVoice(ch)}
-                        data-active={isActive}
-                        className={`nexus-row group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm ${isActive ? 'font-medium' : 'text-muted-foreground hover:text-foreground'}`}
-                      >
-                        <ChannelIcon type={ch.type} className={`w-4 h-4 flex-shrink-0 ${isActive ? 'text-primary' : ''}`} />
-                        <span className="truncate flex-1 text-left">{ch.name}</span>
-                        {isActive && <span className="w-1.5 h-1.5 rounded-full bg-primary animate-nexus-glow-pulse flex-shrink-0" />}
-                        {count > 0 && (
-                          <span className="flex items-center gap-0.5 nexus-mono text-[10px] text-muted-foreground">
-                            <Users className="w-3 h-3" />{count}
-                          </span>
-                        )}
-                        <span className={`nexus-tag !text-[9px] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity ${isActive ? '!text-nexus-red' : '!text-primary'}`}>
-                          {isActive ? 'Leave' : 'Join'}
-                        </span>
-                      </button>
+                      <React.Fragment key={ch.id}>
+                      <ChannelRowShell channel={ch} canManage={canManageChannels} onOpenSettings={setSettingsChannelId}>
+                        <button
+                          onClick={() => handleJoinVoice(ch)}
+                          disabled={blocked}
+                          title={blocked ? 'You do not have permission to connect to this channel' : undefined}
+                          data-active={isActive}
+                          className={`nexus-row group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm ${canManageChannels ? 'pr-8' : ''} ${blocked ? 'opacity-50 cursor-not-allowed' : ''} ${isActive ? 'font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+                        >
+                          <ChannelIcon type={ch.type} className={`w-4 h-4 flex-shrink-0 ${isActive ? 'text-primary' : ''}`} />
+                          <span className="truncate flex-1 text-left">{ch.name}</span>
+                          {(isPrivate(ch.id) || blocked) && <Lock className="w-3 h-3 flex-shrink-0 text-muted-foreground" aria-label={blocked ? 'No permission to connect' : 'Private channel'} />}
+                          {isActive && <span className="w-1.5 h-1.5 rounded-full bg-primary animate-nexus-glow-pulse flex-shrink-0" />}
+                          {count > 0 && (
+                            <span className="flex items-center gap-0.5 nexus-mono text-[10px] text-muted-foreground">
+                              <Users className="w-3 h-3" />{count}
+                            </span>
+                          )}
+                          {!blocked && (
+                            <span className={`nexus-tag !text-[9px] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity ${isActive ? '!text-nexus-red' : '!text-primary'}`}>
+                              {isActive ? 'Leave' : 'Join'}
+                            </span>
+                          )}
+                        </button>
+                      </ChannelRowShell>
+                      <VoiceParticipants channelId={ch.id} />
+                      </React.Fragment>
                     );
                   })}
                 </div>
@@ -412,6 +497,15 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
           </form>
         </DialogContent>
       </Dialog>
+
+      {settingsChannel && selectedServerId && (
+        <ChannelSettingsDialog
+          open
+          onOpenChange={o => { if (!o) setSettingsChannelId(null); }}
+          channel={settingsChannel}
+          serverId={selectedServerId}
+        />
+      )}
 
       {/* User Profile Panel */}
       <UserProfilePanel

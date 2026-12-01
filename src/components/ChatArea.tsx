@@ -1,12 +1,26 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, Hash, Search, SendHorizontal, Users, X } from 'lucide-react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, Hash, Search, SendHorizontal, Smile, Users, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useMessages, MAX_MESSAGE_LENGTH, type LocalMessage } from '@/hooks/useMessages';
 import { useChannels } from '@/hooks/useChannels';
-import { useMembers, isStaff } from '@/hooks/useMembers';
+import { useChannelPermissions } from '@/hooks/usePermissions';
+import { usePins } from '@/hooks/usePins';
+import { useReactions } from '@/hooks/useReactions';
+import { useEmojis } from '@/hooks/useEmojis';
+import { useMemberRoleColors } from '@/hooks/useMemberRoleColors';
+import { PERM } from '@/lib/permissionBits';
+import {
+  applyShortcodeCompletion, findShortcodeQuery, searchCustomEmojis, searchEmojis,
+  type CustomEmoji, type ReactionGroup,
+} from '@/lib/emoji';
+import { EMOJIS } from '@/components/emoji/emojiData';
+import { EmojiPickerPopover, selectionToText } from '@/components/emoji/EmojiPicker';
+import { EmojiAutocomplete, type AutocompleteItem } from '@/components/emoji/EmojiAutocomplete';
+import { PinnedMessagesPanel } from '@/components/pins/PinnedMessagesPanel';
 import { JitsiVoicePanel } from '@/components/JitsiVoicePanel';
-import MessageItem from '@/components/MessageItem';
+import MessageItem, { type MessageExtras } from '@/components/MessageItem';
 import { leaveVoiceChannel } from '@/hooks/useVoicePresence';
 import { groupMessages, trimMessageContent } from '@/lib/messageGrouping';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -47,11 +61,20 @@ interface ListProps {
   onRequestDelete: (m: LocalMessage) => void;
   onRetry: (id: string) => void;
   onDiscard: (id: string) => void;
+  getReactions: (messageId: string) => ReactionGroup[];
+  pinnedIds: ReadonlySet<string>;
+  extras: MessageExtras;
+  getNameColor?: (userId: string) => string | undefined;
+  /** Scrolls to and flashes a message (pinned messages panel). */
+  jump: { id: string; n: number } | null;
+  hasMore: boolean;
+  loadingOlder: boolean;
+  onLoadOlder: () => void;
 }
 
 const MessageList: React.FC<ListProps> = ({
   channelName, channelTopic, messages, loading, query, currentUserId, canModerate,
-  onEdit, onRequestDelete, onRetry, onDiscard,
+  onEdit, onRequestDelete, onRetry, onDiscard, getReactions, pinnedIds, extras, getNameColor, jump, hasMore, loadingOlder, onLoadOlder,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
@@ -118,6 +141,20 @@ const MessageList: React.FC<ListProps> = ({
     return () => window.clearTimeout(t);
   }, [loading, messages]);
 
+  // Jump to a message requested from the pinned messages panel
+  useEffect(() => {
+    if (!jump || loading) return;
+    const target = document.getElementById(`message-${jump.id}`);
+    if (!target) {
+      toast.info('That message is older than the loaded history.');
+      return;
+    }
+    target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    setFlashId(jump.id);
+    const t = window.setTimeout(() => setFlashId(null), 2500);
+    return () => window.clearTimeout(t);
+  }, [jump, loading]);
+
   if (loading) return <MessageSkeleton />;
 
   return (
@@ -130,7 +167,20 @@ const MessageList: React.FC<ListProps> = ({
         aria-label={`Messages in #${channelName}`}
         className="h-full overflow-y-auto pb-4"
       >
-        {!searching && (
+        {!searching && hasMore && (
+          <div className="flex justify-center px-4 pt-4">
+            <button
+              type="button"
+              onClick={onLoadOlder}
+              disabled={loadingOlder}
+              className="nexus-tag rounded-full border border-border px-3 py-1.5 text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary disabled:opacity-60"
+            >
+              {loadingOlder ? 'Loading…' : 'Load older messages'}
+            </button>
+          </div>
+        )}
+
+        {!searching && !hasMore && (
           <div className="px-4 pt-6 pb-4">
             <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-xl border border-primary/40 bg-nexus-darkest text-primary">
               <Hash className="h-7 w-7" />
@@ -176,6 +226,10 @@ const MessageList: React.FC<ListProps> = ({
               onRequestDelete={onRequestDelete}
               onRetry={onRetry}
               onDiscard={onDiscard}
+              reactions={getReactions(item.message.id)}
+              pinned={pinnedIds.has(item.message.id)}
+              extras={extras}
+              getNameColor={getNameColor}
             />
           ),
         )}
@@ -196,15 +250,63 @@ const MessageList: React.FC<ListProps> = ({
 };
 
 // ── Message input ────────────────────────────────────────────────────────────
+const MAX_SUGGESTIONS = 8;
+
 const MessageInput: React.FC<{
   channelName: string;
   disabled: boolean;
+  /** SEND_MESSAGES missing: the composer is shown but locked. */
+  locked: boolean;
+  customEmojis: CustomEmoji[];
   sendMessage: (content: string) => Promise<boolean>;
-}> = ({ channelName, disabled, sendMessage }) => {
+}> = ({ channelName, disabled, locked, customEmojis, sendMessage }) => {
   const [value, setValue] = useState('');
+  const [caret, setCaret] = useState(0);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [dismissedAt, setDismissedAt] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const pendingCaret = useRef<number | null>(null);
+  const listId = useId();
 
-  const canSend = value.trim().length > 0 && !disabled;
+  const query = useMemo(() => findShortcodeQuery(value, caret), [value, caret]);
+  const suggestions = useMemo<AutocompleteItem[]>(() => {
+    if (!query || dismissedAt === `${query.start}:${query.query}`) return [];
+    const custom = searchCustomEmojis(customEmojis, query.query, MAX_SUGGESTIONS).map<AutocompleteItem>(c => ({
+      key: `c:${c.id}`, label: `:${c.name}:`, insert: `:${c.name}:`, imageUrl: c.image_url,
+    }));
+    const uni = searchEmojis(EMOJIS, query.query, MAX_SUGGESTIONS - custom.length).map<AutocompleteItem>(e => ({
+      key: `u:${e.char}`, label: `:${e.name}:`, insert: e.char, char: e.char,
+    }));
+    return [...custom, ...uni].slice(0, MAX_SUGGESTIONS);
+  }, [query, dismissedAt, customEmojis]);
+  const queryKey = query ? `${query.start}:${query.query}` : '';
+  useEffect(() => { setActiveIdx(0); }, [queryKey]);
+
+  // Restore the caret after a programmatic edit
+  useLayoutEffect(() => {
+    if (pendingCaret.current === null) return;
+    const el = textareaRef.current;
+    if (el) { el.focus(); el.setSelectionRange(pendingCaret.current, pendingCaret.current); setCaret(pendingCaret.current); }
+    pendingCaret.current = null;
+  }, [value]);
+
+  const acceptSuggestion = (item: AutocompleteItem) => {
+    if (!query) return;
+    const done = applyShortcodeCompletion(value, query.start, caret, item.insert);
+    pendingCaret.current = done.caret;
+    setValue(done.text.slice(0, MAX_MESSAGE_LENGTH));
+  };
+
+  const insertAtCursor = (text: string) => {
+    const el = textareaRef.current;
+    const start = el?.selectionStart ?? value.length;
+    const end = el?.selectionEnd ?? value.length;
+    const next = `${value.slice(0, start)}${text}${value.slice(end)}`;
+    pendingCaret.current = Math.min(start + text.length, MAX_MESSAGE_LENGTH);
+    setValue(next.slice(0, MAX_MESSAGE_LENGTH));
+  };
+
+  const canSend = value.trim().length > 0 && !disabled && !locked;
 
   const handleSend = () => {
     if (!canSend) return;
@@ -215,6 +317,12 @@ const MessageInput: React.FC<{
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (suggestions.length > 0 && !e.nativeEvent.isComposing) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIdx(i => (i + 1) % suggestions.length); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); setActiveIdx(i => (i - 1 + suggestions.length) % suggestions.length); return; }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) { e.preventDefault(); acceptSuggestion(suggestions[activeIdx] ?? suggestions[0]); return; }
+      if (e.key === 'Escape') { e.preventDefault(); if (query) setDismissedAt(queryKey); return; }
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       handleSend();
@@ -231,16 +339,29 @@ const MessageInput: React.FC<{
   const remaining = MAX_MESSAGE_LENGTH - value.length;
 
   return (
-    <div className="px-4 pb-4 pt-1 flex-shrink-0">
+    <div className="relative px-4 pb-4 pt-1 flex-shrink-0">
+      <EmojiAutocomplete
+        items={suggestions}
+        activeIndex={activeIdx}
+        listId={listId}
+        onPick={acceptSuggestion}
+        onHover={setActiveIdx}
+      />
       <div className="flex items-end gap-2 rounded-lg border border-border bg-nexus-darkest px-3 py-2 transition-shadow focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-primary/40">
         <textarea
           ref={textareaRef}
           value={value}
-          onChange={e => setValue(e.target.value.slice(0, MAX_MESSAGE_LENGTH))}
+          onChange={e => { setValue(e.target.value.slice(0, MAX_MESSAGE_LENGTH)); setCaret(e.target.selectionStart); }}
+          onSelect={e => setCaret(e.currentTarget.selectionStart)}
           onKeyDown={handleKeyDown}
-          placeholder={`Message #${channelName}`}
+          placeholder={locked ? "You don't have permission to send messages here" : `Message #${channelName}`}
           aria-label={`Message #${channelName}`}
-          disabled={disabled}
+          role="combobox"
+          aria-expanded={suggestions.length > 0}
+          aria-controls={suggestions.length > 0 ? listId : undefined}
+          aria-activedescendant={suggestions.length > 0 ? `${listId}-${activeIdx}` : undefined}
+          aria-autocomplete="list"
+          disabled={disabled || locked}
           rows={1}
           className="max-h-40 flex-1 resize-none overflow-y-auto bg-transparent text-sm leading-6 text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
         />
@@ -253,6 +374,21 @@ const MessageInput: React.FC<{
               {remaining}
             </span>
           )}
+          <EmojiPickerPopover
+            customEmojis={customEmojis}
+            onSelect={sel => insertAtCursor(selectionToText(sel))}
+            onCloseAutoFocus={e => { e.preventDefault(); textareaRef.current?.focus(); }}
+          >
+            <button
+              type="button"
+              disabled={disabled || locked}
+              aria-label="Open emoji picker"
+              title="Emojis"
+              className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+            >
+              <Smile className="h-5 w-5" />
+            </button>
+          </EmojiPickerPopover>
           <button
             type="button"
             onClick={handleSend}
@@ -266,7 +402,7 @@ const MessageInput: React.FC<{
         </div>
       </div>
       <p className="mt-1 px-1 text-[10px] text-muted-foreground/60 hidden sm:block">
-        Enter to send · Shift+Enter for a new line · **bold** *italic* `code`
+        Enter to send · Shift+Enter for a new line · **bold** *italic* `code` · :emoji:
       </p>
     </div>
   );
@@ -280,11 +416,34 @@ const ChatArea: React.FC = () => {
   } = useApp();
   const { user } = useAuth();
   const { channels } = useChannels(selectedServerId);
-  const { myRole } = useMembers(selectedServerId);
   const channel = channels.find(c => c.id === selectedChannelId);
   const {
-    messages, loading, sendMessage, retryMessage, discardMessage, editMessage, deleteMessage,
+    messages, loading, hasMore, loadingOlder, loadOlder, sendMessage, retryMessage, discardMessage, editMessage, deleteMessage,
   } = useMessages(selectedChannelId);
+
+  const { can } = useChannelPermissions(selectedServerId, selectedChannelId);
+  const canPin = can(PERM.MANAGE_MESSAGES);
+  const canReact = can(PERM.ADD_REACTIONS);
+  const canSend = can(PERM.SEND_MESSAGES);
+  const { emojis, emojiMap, emojiById } = useEmojis(selectedServerId);
+  const { pins, pinnedIds, loading: pinsLoading, pinMessage, unpinMessage } = usePins(selectedChannelId);
+  const messageIds = useMemo(() => messages.map(m => m.id), [messages]);
+  const { getReactions, toggleReaction } = useReactions(selectedChannelId, messageIds, canReact);
+  const [jump, setJump] = useState<{ id: string; n: number } | null>(null);
+
+  const roleColors = useMemberRoleColors(selectedServerId);
+  const getNameColor = useCallback((userId: string) => roleColors.get(userId), [roleColors]);
+
+  const extras = useMemo<MessageExtras>(() => ({
+    customEmojis: emojis,
+    emojiMap,
+    emojiById,
+    canReact,
+    canPin,
+    onToggleReaction: (messageId, emoji) => { void toggleReaction(messageId, emoji); },
+    onPin: messageId => { void pinMessage(messageId); },
+    onUnpin: messageId => { void unpinMessage(messageId); },
+  }), [emojis, emojiMap, emojiById, canReact, canPin, toggleReaction, pinMessage, unpinMessage]);
 
   const [query, setQuery] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<LocalMessage | null>(null);
@@ -367,6 +526,13 @@ const ChatArea: React.FC = () => {
               {resultCount} {resultCount === 1 ? 'result' : 'results'}
             </span>
           )}
+          <PinnedMessagesPanel
+            pins={pins}
+            loading={pinsLoading}
+            canPin={canPin}
+            onUnpin={id => { void unpinMessage(id); }}
+            onJump={id => { setQuery(''); setJump(j => ({ id, n: (j?.n ?? 0) + 1 })); }}
+          />
           <button
             type="button"
             onClick={toggleMembersSidebar}
@@ -388,14 +554,22 @@ const ChatArea: React.FC = () => {
         loading={loading}
         query={query}
         currentUserId={user?.id ?? ''}
-        canModerate={isStaff(myRole)}
+        canModerate={canPin}
         onEdit={editMessage}
         onRequestDelete={setDeleteTarget}
         onRetry={retryMessage}
         onDiscard={discardMessage}
+        getReactions={getReactions}
+        pinnedIds={pinnedIds}
+        extras={extras}
+        getNameColor={getNameColor}
+        jump={jump}
+        hasMore={hasMore}
+        loadingOlder={loadingOlder}
+        onLoadOlder={loadOlder}
       />
 
-      <MessageInput key={channel.id} channelName={channel.name} disabled={!user} sendMessage={sendMessage} />
+      <MessageInput key={channel.id} channelName={channel.name} disabled={!user} locked={!canSend} customEmojis={emojis} sendMessage={sendMessage} />
 
       <AlertDialog open={!!deleteTarget} onOpenChange={open => { if (!open) setDeleteTarget(null); }}>
         <AlertDialogContent className="bg-card border-border">

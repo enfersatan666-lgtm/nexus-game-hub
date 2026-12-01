@@ -321,7 +321,20 @@ const MessageList: React.FC<ListProps> = ({
 };
 
 // ── Main ChatArea ────────────────────────────────────────────────────────────
-const ChatArea: React.FC = () => {
+
+/** EXTENSION SLOTS (Media agent): optional hooks into the composer and the message rows. */
+export interface ChatAreaSlots {
+  /** Buttons inside the composer bar, left of the emoji picker (e.g. "Attach file"). */
+  composerAccessory?: React.ReactNode;
+  /** Rendered between the reply chip and the composer bar (upload previews). */
+  composerAboveSlot?: React.ReactNode;
+  /** Attachments of a message, rendered under its text. */
+  renderAttachments?: MessageExtras['renderAttachments'];
+  /** Link previews / embeds of a message, rendered under its attachments. */
+  renderEmbeds?: MessageExtras['renderEmbeds'];
+}
+
+const ChatArea: React.FC<ChatAreaSlots> = ({ composerAccessory, composerAboveSlot, renderAttachments, renderEmbeds }) => {
   const {
     selectedChannelId, selectedServerId, showMembersSidebar, toggleMembersSidebar,
     activeVoiceChannelId, setActiveVoiceChannel,
@@ -331,6 +344,7 @@ const ChatArea: React.FC = () => {
   const channel = channels.find(c => c.id === selectedChannelId);
   const {
     messages, loading, hasMore, loadingOlder, loadOlder, sendMessage, retryMessage, discardMessage, editMessage, deleteMessage,
+    threadSummaries, lookupReply,
   } = useMessages(selectedChannelId);
 
   const { can } = useChannelPermissions(selectedServerId, selectedChannelId);
@@ -342,6 +356,35 @@ const ChatArea: React.FC = () => {
   const messageIds = useMemo(() => messages.map(m => m.id), [messages]);
   const { getReactions, toggleReaction } = useReactions(selectedChannelId, messageIds, canReact);
   const [jump, setJump] = useState<{ id: string; n: number } | null>(null);
+  const canMentionEveryone = canPin; // MANAGE_MESSAGES
+
+  // ── Mentions: members + roles (current names), resolver for rendering
+  const dirUsers = useMentionDirectory(selectedServerId);
+  const { customRoles, myRoleIds } = useRoles(selectedServerId);
+  const authorNames = useRef(new Map<string, string>());
+  for (const m of messages) if (m.profiles?.username) authorNames.current.set(m.user_id, m.profiles.username);
+  const resolver = useMemo<MentionResolver>(() => {
+    const users = new Map(dirUsers.map(u => [u.id, u.name]));
+    const roles = new Map(customRoles.map(r => [r.id, { name: r.name, color: r.color }]));
+    return {
+      user: id => {
+        const name = users.get(id) ?? authorNames.current.get(id);
+        return name ? { name } : undefined;
+      },
+      role: id => roles.get(id),
+    };
+  }, [dirUsers, customRoles]);
+  const mentionCandidates = useMemo<MentionCandidate[]>(() => {
+    const list: MentionCandidate[] = [];
+    if (canMentionEveryone) list.push({ key: 'everyone', kind: 'everyone', name: 'everyone', token: '@everyone' });
+    for (const u of dirUsers) list.push({ key: `u:${u.id}`, id: u.id, kind: 'user', name: u.name, token: `<@${u.id}>`, avatarUrl: u.avatarUrl });
+    for (const r of customRoles) {
+      // `mentionable` is not part of the contract yet: a role is mentionable unless explicitly flagged false
+      if ((r as { mentionable?: boolean }).mentionable === false) continue;
+      list.push({ key: `r:${r.id}`, id: r.id, kind: 'role', name: r.name, token: `<@&${r.id}>`, color: r.color });
+    }
+    return list;
+  }, [dirUsers, customRoles, canMentionEveryone]);
 
   const roleColors = useMemberRoleColors(selectedServerId);
   const getNameColor = useCallback((userId: string) => roleColors.get(userId), [roleColors]);
@@ -355,14 +398,119 @@ const ChatArea: React.FC = () => {
     onToggleReaction: (messageId, emoji) => { void toggleReaction(messageId, emoji); },
     onPin: messageId => { void pinMessage(messageId); },
     onUnpin: messageId => { void unpinMessage(messageId); },
-  }), [emojis, emojiMap, emojiById, canReact, canPin, toggleReaction, pinMessage, unpinMessage]);
+    mentions: { resolver, currentUserId: user?.id ?? '' },
+    renderAttachments,
+    renderEmbeds,
+  }), [emojis, emojiMap, emojiById, canReact, canPin, toggleReaction, pinMessage, unpinMessage, resolver, user?.id, renderAttachments, renderEmbeds]);
 
   const [query, setQuery] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<LocalMessage | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  // A search never leaks from one channel to another
-  useEffect(() => { setQuery(''); }, [selectedChannelId]);
+  const [replyTarget, setReplyTarget] = useState<ComposerReplyTarget | null>(null);
+  const [focusSignal, setFocusSignal] = useState(0);
+  const [threadRootId, setThreadRootId] = useState<string | null>(null);
+  const [reportTarget, setReportTarget] = useState<LocalMessage | null>(null);
+  const [atBottom, setAtBottom] = useState(true);
+  const [windowFocused, setWindowFocused] = useState(() => (typeof document === 'undefined' ? true : document.hasFocus()));
+
+  // A search, a reply draft or an open thread never leak from one channel to another
+  useEffect(() => {
+    setQuery('');
+    setReplyTarget(null);
+    setThreadRootId(null);
+    setAtBottom(true);
+  }, [selectedChannelId]);
+
+  const { typingUsers, notifyTyping } = useTyping(channel && channel.type !== 'voice' ? channel.id : null);
+
+  // ── Unread: read last_read_at BEFORE marking the channel read, to place the "NEW" divider
+  const { byChannel, markRead } = useUnread(selectedServerId);
+  const [lastRead, setLastRead] = useState<{ channelId: string; at: string | null } | null>(null);
+  useEffect(() => {
+    setLastRead(null);
+    if (!selectedChannelId || !user) return;
+    let cancelled = false;
+    void (async () => {
+      let at: string | null = null;
+      try {
+        const { data } = await supabase
+          .from('channel_reads')
+          .select('last_read_at')
+          .eq('user_id', user.id)
+          .eq('channel_id', selectedChannelId)
+          .maybeSingle();
+        at = (data as { last_read_at?: string } | null)?.last_read_at ?? null;
+      } catch { /* table missing / offline: no divider */ }
+      if (!cancelled) setLastRead({ channelId: selectedChannelId, at });
+    })();
+    return () => { cancelled = true; };
+  }, [selectedChannelId, user]);
+  const lastReadReady = !!lastRead && lastRead.channelId === selectedChannelId;
+
+  // The divider is frozen for the whole visit: computed once, when history and last_read_at are both known.
+  const dividerRef = useRef<{ channelId: string; value: { firstUnreadId: string; unreadCount: number } | null } | null>(null);
+  if (selectedChannelId && !loading && lastReadReady && dividerRef.current?.channelId !== selectedChannelId) {
+    dividerRef.current = { channelId: selectedChannelId, value: computeUnreadDivider(messages, lastRead.at, user?.id ?? '') };
+  }
+  const divider = dividerRef.current?.channelId === selectedChannelId ? dividerRef.current.value : null;
+
+  useEffect(() => {
+    const on = () => setWindowFocused(true);
+    const off = () => setWindowFocused(false);
+    window.addEventListener('focus', on);
+    window.addEventListener('blur', off);
+    return () => { window.removeEventListener('focus', on); window.removeEventListener('blur', off); };
+  }, []);
+
+  // markRead: channel open + window focused + scrolled to the bottom. Throttled; also fires when new
+  // unread messages show up while the user is reading (counter > 0 for the open channel).
+  const unreadHere = selectedChannelId ? (byChannel[selectedChannelId]?.unread ?? 0) + (byChannel[selectedChannelId]?.mentions ?? 0) : 0;
+  const markedOpenRef = useRef<string | null>(null);
+  const lastMarkAtRef = useRef(0);
+  useEffect(() => {
+    if (!selectedChannelId || loading || !lastReadReady || !atBottom || !windowFocused) return;
+    if (markedOpenRef.current === selectedChannelId && unreadHere === 0) return;
+    const wait = Math.max(300, lastMarkAtRef.current + MARK_READ_MIN_INTERVAL_MS - Date.now());
+    const t = window.setTimeout(() => {
+      markedOpenRef.current = selectedChannelId;
+      lastMarkAtRef.current = Date.now();
+      void markRead(selectedChannelId);
+    }, wait);
+    return () => window.clearTimeout(t);
+  }, [selectedChannelId, loading, lastReadReady, atBottom, windowFocused, unreadHere, markRead]);
+
+  // ── Replies & threads
+  const handleReply = useCallback((m: LocalMessage) => {
+    setReplyTarget({ id: m.id, username: m.profiles?.username ?? 'Unknown' });
+    setFocusSignal(n => n + 1);
+  }, []);
+  const handleOpenThread = useCallback((m: LocalMessage) => setThreadRootId(m.id), []);
+  const handleReport = useCallback((m: LocalMessage) => setReportTarget(m), []);
+  const handleJumpToMessage = useCallback((id: string) => {
+    setQuery('');
+    setJump(j => ({ id, n: (j?.n ?? 0) + 1 }));
+  }, []);
+
+  const threadRoot = threadRootId ? messages.find(m => m.id === threadRootId) ?? null : null;
+  useEffect(() => {
+    // The root was deleted (or its channel unloaded): nothing left to show
+    if (threadRootId && !loading && !threadRoot) setThreadRootId(null);
+  }, [threadRootId, threadRoot, loading]);
+
+  const replyPreviews = useMemo(() => {
+    const excerptOf = (c: string) => replyExcerpt(mentionsToPlain(trimMessageContent(c), resolver));
+    const out = new Map<string, ReplyPreview | null>();
+    for (const m of messages) {
+      if (m.reply_to || m.reply_gone) out.set(m.id, resolveReplyPreview(m, lookupReply, excerptOf));
+    }
+    return out;
+  }, [messages, lookupReply, resolver]);
+
+  const handleSend = useCallback((content: string, opts: { replyTo: string | null }) => {
+    setReplyTarget(null);
+    return sendMessage(content, { replyTo: opts.replyTo, canMentionEveryone });
+  }, [sendMessage, canMentionEveryone]);
 
   const voiceChannel = activeVoiceChannelId ? channels.find(c => c.id === activeVoiceChannelId) : null;
 
@@ -399,6 +547,7 @@ const ChatArea: React.FC = () => {
     : 0;
 
   return (
+    <div className="flex min-h-0 min-w-0 flex-1 bg-background">
     <div className="flex-1 flex flex-col bg-background min-w-0 min-h-0">
       {/* Channel header */}
       <header className="h-12 min-h-[48px] px-4 flex items-center gap-3 border-b border-border flex-shrink-0">
@@ -463,7 +612,7 @@ const ChatArea: React.FC = () => {
         channelName={channel.name}
         channelTopic={channel.topic}
         messages={messages}
-        loading={loading}
+        loading={loading || !lastReadReady}
         query={query}
         currentUserId={user?.id ?? ''}
         canModerate={canPin}
@@ -479,9 +628,34 @@ const ChatArea: React.FC = () => {
         hasMore={hasMore}
         loadingOlder={loadingOlder}
         onLoadOlder={loadOlder}
+        myRoleIds={myRoleIds}
+        replyPreviews={replyPreviews}
+        threadSummaries={threadSummaries}
+        onReply={handleReply}
+        onOpenThread={handleOpenThread}
+        onReport={handleReport}
+        onJumpToMessage={handleJumpToMessage}
+        unread={divider}
+        onAtBottomChange={setAtBottom}
       />
 
-      <MessageInput key={`input-${channel.id}`} channelName={channel.name} disabled={!user} locked={!canSend} customEmojis={emojis} sendMessage={sendMessage} />
+      <MessageComposer
+        key={`input-${channel.id}`}
+        label={`Message #${channel.name}`}
+        placeholder={`Message #${channel.name}`}
+        disabled={!user}
+        locked={!canSend}
+        customEmojis={emojis}
+        onSend={handleSend}
+        mentionCandidates={mentionCandidates}
+        replyingTo={replyTarget}
+        onCancelReply={() => setReplyTarget(null)}
+        typingUsers={typingUsers}
+        onTyping={notifyTyping}
+        focusSignal={focusSignal}
+        composerAccessory={composerAccessory}
+        composerAboveSlot={composerAboveSlot}
+      />
 
       <AlertDialog open={!!deleteTarget} onOpenChange={open => { if (!open) setDeleteTarget(null); }}>
         <AlertDialogContent className="bg-card border-border">
@@ -507,6 +681,39 @@ const ChatArea: React.FC = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {reportTarget && selectedServerId && (
+        <ReportMessageDialog
+          message={{ id: reportTarget.id, channel_id: reportTarget.channel_id }}
+          serverId={selectedServerId}
+          open
+          onOpenChange={open => { if (!open) setReportTarget(null); }}
+        />
+      )}
+    </div>
+
+    {threadRoot && user && (
+      <ThreadPanel
+        key={`thread-${threadRoot.id}`}
+        root={threadRoot}
+        channelId={channel.id}
+        channelName={channel.name}
+        currentUserId={user.id}
+        canModerate={canPin}
+        canReact={canReact}
+        locked={!canSend}
+        extras={extras}
+        customEmojis={emojis}
+        mentionCandidates={mentionCandidates}
+        myRoleIds={myRoleIds}
+        canMentionEveryone={canMentionEveryone}
+        getNameColor={getNameColor}
+        onClose={() => setThreadRootId(null)}
+        onEditRoot={editMessage}
+        onRequestDeleteRoot={setDeleteTarget}
+        onReport={handleReport}
+      />
+    )}
     </div>
   );
 };

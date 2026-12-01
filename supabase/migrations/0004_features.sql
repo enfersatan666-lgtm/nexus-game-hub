@@ -54,7 +54,8 @@ begin
       return false;
     end if;
     if char_length(e ->> 'label') not between 1 and 32 then return false; end if;
-    if (e ->> 'url') !~* '^https://[^[:space:]]{1,2048}$' then return false; end if;
+    -- NB: Postgres regex repetition counts are capped at 255, so the length is checked separately
+    if char_length(e ->> 'url') > 2048 or (e ->> 'url') !~* '^https://[^[:space:]]+$' then return false; end if;
   end loop;
   return true;
 end;
@@ -95,7 +96,7 @@ create table if not exists public.message_attachments (
   message_id uuid not null references public.messages(id) on delete cascade,
   channel_id uuid not null references public.channels(id) on delete cascade,
   user_id uuid not null references public.profiles(id) on delete cascade,
-  url text not null check (char_length(url) <= 2048 and url ~* '^https://[^[:space:]]+$'),
+  url text not null check (char_length(url) <= 2048),
   file_name text not null check (char_length(file_name) between 1 and 200),
   mime text not null check (mime in (
     'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'video/mp4', 'video/webm',
@@ -109,6 +110,22 @@ create table if not exists public.message_attachments (
 create index if not exists message_attachments_message_idx on public.message_attachments (message_id);
 create index if not exists message_attachments_channel_idx on public.message_attachments (channel_id);
 create index if not exists message_attachments_user_idx on public.message_attachments (user_id);
+
+do $$
+begin
+  -- attachment URLs must be public URLs of the 'attachments' bucket (getPublicUrl): no tracking pixels.
+  -- Drops the looser first version of the check if an earlier run created it.
+  if exists (select 1 from pg_constraint where conname = 'message_attachments_url_check'
+             and conrelid = 'public.message_attachments'::regclass and pg_get_constraintdef(oid) like '%https%') then
+    alter table public.message_attachments drop constraint message_attachments_url_check;
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'message_attachments_url_fmt'
+                 and conrelid = 'public.message_attachments'::regclass) then
+    alter table public.message_attachments add constraint message_attachments_url_fmt
+      check (url ~ '^https://[^/[:space:]]+/storage/v1/object/public/attachments/[^[:space:]]+$');
+  end if;
+end;
+$$;
 
 create table if not exists public.channel_reads (
   user_id uuid not null references public.profiles(id) on delete cascade,
@@ -614,10 +631,10 @@ returns trigger language plpgsql security definer set search_path = public, pg_t
 declare v_changed text[] := '{}';
 begin
   if pg_trigger_depth() <> 1 then return null; end if;
-  if new.name is distinct from old.name then v_changed := v_changed || 'name'; end if;
-  if new.icon_url is distinct from old.icon_url then v_changed := v_changed || 'icon_url'; end if;
-  if new.welcome_title is distinct from old.welcome_title then v_changed := v_changed || 'welcome_title'; end if;
-  if new.welcome_message is distinct from old.welcome_message then v_changed := v_changed || 'welcome_message'; end if;
+  if new.name is distinct from old.name then v_changed := array_append(v_changed, 'name'); end if;
+  if new.icon_url is distinct from old.icon_url then v_changed := array_append(v_changed, 'icon_url'); end if;
+  if new.welcome_title is distinct from old.welcome_title then v_changed := array_append(v_changed, 'welcome_title'); end if;
+  if new.welcome_message is distinct from old.welcome_message then v_changed := array_append(v_changed, 'welcome_message'); end if;
   if cardinality(v_changed) > 0 then
     perform public._audit(new.id, 'server_update', 'server', new.id,
       jsonb_build_object('name', new.name, 'old_name', old.name, 'changed', to_jsonb(v_changed)));

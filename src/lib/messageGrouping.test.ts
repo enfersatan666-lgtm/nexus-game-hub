@@ -45,7 +45,7 @@ describe('groupMessages', () => {
       [msg('1', 'a', at(30, 23, 59)), msg('2', 'a', at(1, 0, 1)), msg('3', 'a', at(1, 0, 2))],
       { now: NOW },
     );
-    expect(items.map(i => (i.type === 'day' ? `day:${i.label}` : `m${i.message.id}${i.grouped ? '+' : ''}`))).toEqual([
+    expect(items.map(i => (i.type === 'day' ? `day:${i.label}` : i.type === 'unread' ? 'unread' : `m${i.message.id}${i.grouped ? '+' : ''}`))).toEqual([
       'day:Yesterday', 'm1', 'day:Today', 'm2', 'm3+',
     ]);
   });

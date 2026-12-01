@@ -4,9 +4,10 @@ import { Phone, PhoneOff } from 'lucide-react';
 import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVoiceSession } from '@/components/voice/useVoiceSession';
+import { voiceSession } from '@/components/voice/voiceSession';
 import { useGroupConversations } from '@/hooks/useGroupDMs';
 import {
-  RING_TTL_MS, callRoomId, groupSelectionId, isCallRoom, isFreshRing, ringTargetsMe, type RingMessage,
+  RING_TTL_MS, groupSelectionId, isCallRoom, isFreshRing, ringTargetsMe, type RingMessage,
 } from '@/lib/webrtc/dmCall';
 import { enterCallRoom, leaveCall, type CallSelf } from './callActions';
 import { IncomingCallToast } from './IncomingCallToast';
@@ -81,8 +82,8 @@ export function useCallBridge() {
       ring => {
         const myGroups = new Set(ctx.current.groups.map(g => g.id));
         if (!isFreshRing(ring, Date.now()) || !ringTargetsMe(ring, uid, myGroups)) return;
-        if (isCallRoom(ring.room) && ring.room === callRoomId(ring.room.slice(3)) && ringFrom.current.has(ring.room)) return; // already ringing
-        if (ring.room === useVoiceRoomNow()) return; // already in that call
+        if (ringFrom.current.has(ring.room)) return; // already ringing
+        if (ring.room === voiceSession.channelId) return; // already in that call
         const id = ringToastId(ring.room);
         ringFrom.current.set(ring.room, ring.from.id);
         const done = () => { ringFrom.current.delete(ring.room); toast.dismiss(id); };
@@ -132,12 +133,10 @@ export function useCallBridge() {
       ),
       { id: ACTIVE_CALL_TOAST, duration: Infinity },
     );
-    return () => { /* kept until the next run dismisses or replaces it */ };
   }, [leader, inRoom, onScreen, callSelection, uid]);
 
-  useEffect(() => () => { toast.dismiss(ACTIVE_CALL_TOAST); }, []);
+  useEffect(() => {
+    if (!leader) return;
+    return () => { toast.dismiss(ACTIVE_CALL_TOAST); };
+  }, [leader]);
 }
-
-// Read the live session without subscribing (used inside a long-lived listener callback).
-import { voiceSession } from '@/components/voice/voiceSession';
-function useVoiceRoomNow(): string | null { return voiceSession.channelId; }

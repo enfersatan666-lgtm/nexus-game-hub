@@ -547,7 +547,7 @@ const ChatArea: React.FC = () => {
       </header>
 
       <MessageList
-        key={channel.id}
+        key={`list-${channel.id}`}
         channelName={channel.name}
         channelTopic={channel.topic}
         messages={messages}
@@ -569,7 +569,7 @@ const ChatArea: React.FC = () => {
         onLoadOlder={loadOlder}
       />
 
-      <MessageInput key={channel.id} channelName={channel.name} disabled={!user} locked={!canSend} customEmojis={emojis} sendMessage={sendMessage} />
+      <MessageInput key={`input-${channel.id}`} channelName={channel.name} disabled={!user} locked={!canSend} customEmojis={emojis} sendMessage={sendMessage} />
 
       <AlertDialog open={!!deleteTarget} onOpenChange={open => { if (!open) setDeleteTarget(null); }}>
         <AlertDialogContent className="bg-card border-border">

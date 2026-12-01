@@ -11,7 +11,8 @@ import { useServers } from '@/hooks/useServers';
 import { getInitials, getAvatarColor } from '@/data/mockData';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
-import type { Profile, ServerRow } from '@/types/database';
+import { useMembers, canChangeRole, canKick, assignableRoles, ROLE_LABELS, ROLE_BADGE_CLASSES } from '@/hooks/useMembers';
+import type { MemberRole } from '@/types/database';
 
 type Tab =
   | 'overview' | 'emoji' | 'stickers' | 'soundboard'
@@ -28,14 +29,6 @@ interface ServerSettingsModalProps {
   open: boolean;
   onClose: () => void;
   serverId: string;
-}
-
-interface ServerMemberWithProfile {
-  id: string;
-  user_id: string;
-  role: string;
-  joined_at: string;
-  profiles: Pick<Profile, 'username' | 'discriminator' | 'avatar_url' | 'status'> | null;
 }
 
 interface InviteRow {
@@ -59,7 +52,7 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
   const [tab, setTab] = useState<Tab>('overview');
   const [serverName, setServerName] = useState('');
   const [saving, setSaving] = useState(false);
-  const [members, setMembers] = useState<ServerMemberWithProfile[]>([]);
+  const { members, myRole, changeRole, kickMember } = useMembers(open ? serverId : null);
   const [invites, setInvites] = useState<InviteRow[]>([]);
   const [deleteConfirm, setDeleteConfirm] = useState('');
   const [channelDeleteConfirm, setChannelDeleteConfirm] = useState<string | null>(null);
@@ -125,14 +118,6 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
 
   useEffect(() => { if (server) setServerName(server.name); }, [server]);
 
-  const fetchMembers = useCallback(async () => {
-    const { data } = await supabase
-      .from('server_members')
-      .select('id, user_id, role, joined_at, profiles:user_id(username, discriminator, avatar_url, status)')
-      .eq('server_id', serverId);
-    setMembers((data ?? []) as unknown as ServerMemberWithProfile[]);
-  }, [serverId]);
-
   const fetchInvites = useCallback(async () => {
     const { data } = await supabase
       .from('server_invites')
@@ -144,9 +129,8 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
 
   useEffect(() => {
     if (!open) return;
-    fetchMembers();
     fetchInvites();
-  }, [open, fetchMembers, fetchInvites]);
+  }, [open, fetchInvites]);
 
   if (!open || !server) return null;
 
@@ -165,14 +149,6 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
     setChannelDeleteConfirm(null);
     setChannelDeleteInput('');
     toast.success('Salon supprimé');
-  };
-
-  const handleKickMember = async (memberId: string) => {
-    try {
-      await supabase.from('server_members').delete().eq('id', memberId);
-      toast.success('Membre retiré');
-      fetchMembers();
-    } catch { toast.error('Échec du retrait'); }
   };
 
   const handleCreateInvite = async () => {
@@ -396,40 +372,80 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
               <h2 className="text-xl font-bold text-foreground mb-1">Membres</h2>
               <p className="text-sm text-muted-foreground mb-6">{members.length} membre{members.length !== 1 ? 's' : ''}</p>
               <div className="space-y-1">
-                {members.map(m => (
-                  <div key={m.id} className="flex items-center gap-3 p-3 rounded-lg hover:bg-nexus-light/10 transition-colors">
-                    <div className="relative flex-shrink-0">
-                      {m.profiles?.avatar_url ? (
-                        <img src={m.profiles.avatar_url} alt="" className="w-9 h-9 rounded-full object-cover" />
+                {members.map(m => {
+                  const isSelf = m.user_id === user?.id;
+                  const roleChoices = !isSelf && canChangeRole(myRole, m.role)
+                    ? assignableRoles(myRole) : [];
+                  return (
+                    <div key={m.id} className="flex items-center gap-3 p-3 rounded-lg hover:bg-nexus-light/10 transition-colors">
+                      <div className="relative flex-shrink-0">
+                        {m.profiles?.avatar_url ? (
+                          <img src={m.profiles.avatar_url} alt="" className="w-9 h-9 rounded-full object-cover" />
+                        ) : (
+                          <div className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-primary-foreground" style={{ background: getAvatarColor(m.user_id) }}>
+                            {getInitials(m.profiles?.username ?? '?')}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-foreground">
+                          {m.profiles?.username ?? 'Inconnu'}
+                          <span className="text-muted-foreground text-xs ml-1">#{m.profiles?.discriminator ?? '0000'}</span>
+                        </p>
+                        <p className="text-[10px] text-muted-foreground">Rejoint {format(new Date(m.joined_at), 'dd MMM yyyy')}</p>
+                      </div>
+                      {roleChoices.length > 0 ? (
+                        <select
+                          value={m.role}
+                          onChange={e => changeRole(m.id, e.target.value as MemberRole)}
+                          className="bg-nexus-darkest border border-border/50 rounded-md px-2 py-1 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary/50"
+                        >
+                          {[m.role, ...roleChoices.filter(r => r !== m.role)].map(r => (
+                            <option key={r} value={r}>{ROLE_LABELS[r]}</option>
+                          ))}
+                        </select>
                       ) : (
-                        <div className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-primary-foreground" style={{ background: getAvatarColor(m.user_id) }}>
-                          {getInitials(m.profiles?.username ?? '?')}
-                        </div>
+                        <span className={`text-[10px] uppercase font-semibold px-2 py-0.5 rounded ${ROLE_BADGE_CLASSES[m.role]}`}>
+                          {ROLE_LABELS[m.role]}
+                        </span>
+                      )}
+                      {!isSelf && canKick(myRole, m.role) && (
+                        <button onClick={() => kickMember(m.id)} className="text-muted-foreground hover:text-destructive transition-colors text-xs">
+                          Expulser
+                        </button>
                       )}
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-foreground">
-                        {m.profiles?.username ?? 'Unknown'}
-                        <span className="text-muted-foreground text-xs ml-1">#{m.profiles?.discriminator ?? '0000'}</span>
-                      </p>
-                      <p className="text-[10px] text-muted-foreground">Rejoint {format(new Date(m.joined_at), 'dd MMM yyyy')}</p>
-                    </div>
-                    <span className={`text-[10px] uppercase font-semibold px-2 py-0.5 rounded ${m.role === 'owner' ? 'bg-nexus-yellow/20 text-nexus-yellow' : 'bg-nexus-light/30 text-muted-foreground'}`}>
-                      {m.role}
-                    </span>
-                    {isOwner && m.user_id !== user?.id && (
-                      <button onClick={() => handleKickMember(m.id)} className="text-muted-foreground hover:text-destructive transition-colors text-xs">
-                        Expulser
-                      </button>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
 
           {/* Roles */}
-          {tab === 'roles' && <PlaceholderTab title="Rôles" />}
+          {tab === 'roles' && (
+            <div>
+              <h2 className="text-xl font-bold text-foreground mb-1">Rôles</h2>
+              <p className="text-sm text-muted-foreground mb-6">Hiérarchie des rôles du serveur et permissions associées.</p>
+              <div className="space-y-2">
+                {([
+                  ['owner', 'Contrôle total du serveur. Ne peut être ni modifié ni expulsé.'],
+                  ['admin', 'Gère les salons, les invitations, les rôles inférieurs et expulse les membres.'],
+                  ['moderator', 'Supprime les messages et expulse les membres.'],
+                  ['member', 'Peut lire et écrire dans les salons.'],
+                ] as [MemberRole, string][]).map(([role, desc]) => (
+                  <div key={role} className="flex items-center gap-3 p-3 rounded-lg bg-nexus-light/10">
+                    <span className={`text-[10px] uppercase font-semibold px-2 py-0.5 rounded ${ROLE_BADGE_CLASSES[role]}`}>
+                      {ROLE_LABELS[role]}
+                    </span>
+                    <p className="flex-1 text-xs text-muted-foreground">{desc}</p>
+                    <span className="text-xs text-muted-foreground">
+                      {members.filter(m => m.role === role).length} membre{members.filter(m => m.role === role).length !== 1 ? 's' : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Invites */}
           {tab === 'invites' && (

@@ -9,6 +9,7 @@ import { useChannelPermissions } from '@/hooks/usePermissions';
 import { usePins } from '@/hooks/usePins';
 import { useReactions } from '@/hooks/useReactions';
 import { useEmojis } from '@/hooks/useEmojis';
+import { useMemberRoleColors } from '@/hooks/useMemberRoleColors';
 import { PERM } from '@/lib/permissionBits';
 import {
   applyShortcodeCompletion, findShortcodeQuery, searchCustomEmojis, searchEmojis,
@@ -414,8 +415,8 @@ const ChatArea: React.FC = () => {
   const { getReactions, toggleReaction } = useReactions(selectedChannelId, messageIds, canReact);
   const [jump, setJump] = useState<{ id: string; n: number } | null>(null);
 
-  // The role-colour hook is connected by the integrator (see useMemberRoleColors); undefined = default colour.
-  const getNameColor: ((userId: string) => string | undefined) | undefined = undefined;
+  const roleColors = useMemberRoleColors(selectedServerId);
+  const getNameColor = useCallback((userId: string) => roleColors.get(userId), [roleColors]);
 
   const extras = useMemo<MessageExtras>(() => ({
     customEmojis: emojis,

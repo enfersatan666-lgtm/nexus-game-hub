@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   X, Settings, Users, Link2, Trash2, Camera, Copy, Check, AlertTriangle, Undo2, Loader2, AlertCircle,
-  Plus, Search, UserMinus, Shield,
+  Plus, Search, UserMinus, Shield, Smile,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { format, formatDistanceToNowStrict } from 'date-fns';
@@ -13,10 +13,11 @@ import { friendlyError, validateImageFile, IMAGE_ACCEPT } from '@/lib/errors';
 import { getInitials, getAvatarColor } from '@/data/mockData';
 import { useRoles } from '@/hooks/useRoles';
 import RolesTab from '@/components/roles/RolesTab';
+import { EmojiSettings } from '@/components/settings/EmojiSettings';
 import { MemberRoleChips, MemberRolesPopover } from '@/components/roles/MemberRolesControls';
 import type { MemberRole, ServerInvite, ServerRow } from '@/types/database';
 
-type Tab = 'overview' | 'roles' | 'members' | 'invites' | 'delete';
+type Tab = 'overview' | 'roles' | 'emojis' | 'members' | 'invites' | 'delete';
 
 const ROLE_NAMES: Record<MemberRole, string> = {
   owner: 'Owner',
@@ -314,6 +315,7 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
   const tabs: { id: Tab; label: string; icon: React.ReactNode; danger?: boolean }[] = [
     { id: 'overview', label: 'Overview', icon: <Settings className="w-4 h-4" /> },
     { id: 'roles', label: 'Roles', icon: <Shield className="w-4 h-4" /> },
+    { id: 'emojis', label: 'Emojis', icon: <Smile className="w-4 h-4" /> },
     { id: 'members', label: 'Members', icon: <Users className="w-4 h-4" /> },
     { id: 'invites', label: 'Invites', icon: <Link2 className="w-4 h-4" /> },
     ...(isOwner ? [{ id: 'delete' as Tab, label: 'Delete server', icon: <Trash2 className="w-4 h-4" />, danger: true }] : []),
@@ -490,6 +492,7 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
 
             {/* ------------------------------------------------ ROLES */}
             {server && tab === 'roles' && <RolesTab serverId={serverId} />}
+            {server && tab === 'emojis' && <EmojiSettings serverId={serverId} />}
 
             {/* ------------------------------------------------ MEMBERS */}
             {server && tab === 'members' && (

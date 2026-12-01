@@ -411,3 +411,60 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* ===================================================================================================================
+ * REDUCE VISUAL EFFECTS  (class `nexus-lite` on <html>; toggled in User settings, applied before first paint)
+ * Flat solid backgrounds, no animations / transitions, no blur, no glows, no grain. Layout stays identical.
+ * =================================================================================================================== */
+html.nexus-lite *,
+html.nexus-lite *::before,
+html.nexus-lite *::after {
+  animation-duration: 0.01ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+/* Loading spinners keep turning: a frozen spinner reads as a hang. */
+html.nexus-lite .animate-spin {
+  animation-duration: 1s !important;
+  animation-iteration-count: infinite !important;
+}
+html.nexus-lite [class*='blur'] {
+  filter: none !important;
+}
+/* Glows: any shadow utility and the shadow-based surfaces; keyboard focus rings (ring-*) are kept. */
+html.nexus-lite [class*='shadow-'],
+html.nexus-lite .shadow,
+html.nexus-lite .nexus-panel,
+html.nexus-lite .nexus-pill,
+html.nexus-lite .nexus-row[data-active='true'],
+html.nexus-lite [style*='box-shadow'] {
+  box-shadow: none !important;
+}
+html.nexus-lite .nexus-input:focus,
+html.nexus-lite .nexus-input:focus-within {
+  box-shadow: 0 0 0 2px hsl(var(--primary) / 0.5) !important;
+}
+/* Backgrounds: flat solid colors instead of the gradient mesh, grain overlay and glass. */
+html.nexus-lite .nexus-mesh {
+  background-image: none !important;
+  background-color: hsl(var(--nexus-bg-darkest)) !important;
+}
+html.nexus-lite .nexus-grain::after,
+html.nexus-lite .nexus-hairline::before {
+  display: none !important;
+}
+html.nexus-lite .nexus-glass {
+  background: hsl(var(--nexus-bg-darker)) !important;
+}
+html.nexus-lite .nexus-row[data-active='true'] {
+  background: hsl(var(--primary) / 0.12) !important;
+}
+html.nexus-lite .nexus-gradient-violet {
+  background: hsl(var(--nexus-violet)) !important;
+}
+/* ============================ end of REDUCE VISUAL EFFECTS ============================ */

@@ -6,6 +6,7 @@ import {
 import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useChannels } from '@/hooks/useChannels';
+import RetryPanel from '@/components/system/RetryPanel';
 import { useVoicePresenceCounts, joinVoiceChannel, leaveVoiceChannel } from '@/hooks/useVoicePresence';
 import VoiceParticipants from '@/components/voice/VoiceParticipants';
 import { getInitials, getAvatarColor } from '@/data/mockData';
@@ -130,7 +131,7 @@ const UnreadIndicators: React.FC<{ unread: number; mentions: number }> = ({ unre
 const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenServerSettings }) => {
   const { selectedServerId, selectedChannelId, setSelectedChannel, currentUserProfile, activeVoiceChannelId, setActiveVoiceChannel, serversVersion } = useApp();
   const { user: authUser } = useAuth();
-  const { channels: allChannels, loading, createChannel, updatePlacements, refetch: refetchChannels } = useChannels(selectedServerId);
+  const { channels: allChannels, loading, error: channelsError, createChannel, updatePlacements, refetch: refetchChannels } = useChannels(selectedServerId);
   const { categories, createCategory, renameCategory, deleteCategory, reorderCategories } = useCategories(selectedServerId);
   const { byChannel: unreadByChannel } = useUnread(selectedServerId);
   const perms = usePermissionResolver(selectedServerId);
@@ -476,6 +477,8 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
                 <Skeleton key={i} className="h-8 w-full rounded-lg" />
               ))}
             </div>
+          ) : channelsError && allChannels.length === 0 ? (
+            <RetryPanel compact message="We could not load the channels." onRetry={() => { void refetchChannels(); }} />
           ) : (
             <>
               {noResults && <p className="px-3 py-6 text-center text-xs text-muted-foreground">No channel matches “{query}”.</p>}

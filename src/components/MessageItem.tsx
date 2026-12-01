@@ -3,6 +3,7 @@ import { format, formatDistanceToNowStrict } from 'date-fns';
 import {
   Copy, CornerUpRight, Flag, Link2, MessageSquareText, MoreHorizontal, Pencil, Pin, PinOff, Reply, RotateCw, SmilePlus,
   Trash2, AlertCircle,
+  Clock,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getInitials, getAvatarColor } from '@/data/mockData';
@@ -142,7 +143,7 @@ const MessageItem: React.FC<Props> = ({
   const profile = message.profiles;
   const username = profile?.username ?? 'Unknown';
   const isOwn = message.user_id === currentUserId;
-  const local = message.status === 'sending' || message.status === 'failed' || message.id.startsWith('temp_');
+  const local = message.status === 'sending' || message.status === 'failed' || message.status === 'queued' || message.id.startsWith('temp_');
   const canEdit = isOwn && !local;
   const canDelete = (isOwn || canModerate) && !local;
   const nameColor = getNameColor?.(message.user_id);
@@ -208,7 +209,7 @@ const MessageItem: React.FC<Props> = ({
         grouped ? 'pt-px pb-px' : 'pt-3 pb-px',
         editing ? 'bg-nexus-light/30' : 'hover:bg-nexus-light/20',
         flash ? 'bg-primary/10 ring-1 ring-primary/40' : '',
-        message.status === 'sending' ? 'opacity-60' : '',
+        message.status === 'sending' || message.status === 'queued' ? 'opacity-60' : '',
       ].join(' ')}
     >
       {/* Gutter: avatar on the first message, hover time on continuations */}
@@ -318,6 +319,19 @@ const MessageItem: React.FC<Props> = ({
               · last reply {formatDistanceToNowStrict(new Date(threadSummary.lastAt), { addSuffix: true })}
             </span>
           </button>
+        )}
+
+        {message.status === 'queued' && (
+          <div role="status" data-testid="queued-message" className="mt-1 flex items-center gap-2 text-xs text-nexus-yellow">
+            <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Queued. Will send when you are back online.</span>
+            <button type="button" onClick={() => onRetry(message.id)} className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline">
+              <RotateCw className="w-3 h-3" aria-hidden="true" /> Retry now
+            </button>
+            <button type="button" onClick={() => onDiscard(message.id)} className="text-muted-foreground underline-offset-2 hover:underline">
+              Discard
+            </button>
+          </div>
         )}
 
         {message.status === 'failed' && (

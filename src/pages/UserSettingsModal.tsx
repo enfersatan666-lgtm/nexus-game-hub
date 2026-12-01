@@ -18,6 +18,9 @@ import {
   ACCENT_PRESETS, ACTIVITY_MAX, ACTIVITY_PRESETS, LINK_LABEL_MAX, MAX_LINKS, linkHost, normalizeAccent, normalizeActivity,
   parseStoredLinks, safeAccent, sameLinks, validateLinkDrafts, type LinkDraft, type RichProfile,
 } from '@/lib/profileLinks';
+import { Switch } from '@/components/ui/switch';
+import { getReduceEffects, setReduceEffects } from '@/lib/appearance';
+import { buildReport, copyText } from '@/lib/diagnostics';
 import type { Profile, PresenceStatus, ProfileLink, ProfileUpdate } from '@/types/database';
 
 /** Columns added by migration 0004 on top of the historical ProfileUpdate. */
@@ -416,6 +419,55 @@ const LinksField: React.FC<{ links: LinkDraft[]; onChange: (l: LinkDraft[]) => v
 };
 
 // ------------------------------------------------------------------ MODAL
+
+// ------------------------------------------------------------ APPEARANCE + DIAGNOSTICS
+
+/** "Reduce visual effects": flat backgrounds, no animations / blur / glows. Applied immediately, saved on this device. */
+const AppearanceSection: React.FC = () => {
+  const [on, setOn] = useState(getReduceEffects);
+  return (
+    <div className="pt-4 border-t border-border">
+      <p className={labelCls}>Appearance</p>
+      <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-3">
+        <div className="min-w-0">
+          <label htmlFor="us-reduce-effects" className="block text-sm font-medium text-foreground">Reduce visual effects</label>
+          <p className="text-xs text-muted-foreground">
+            Turns off animations, blur, glows and gradients. Helps on slower computers. Saved on this device.
+          </p>
+        </div>
+        <Switch
+          id="us-reduce-effects"
+          checked={on}
+          onCheckedChange={v => { setOn(v); setReduceEffects(v); }}
+          aria-label="Reduce visual effects"
+        />
+      </div>
+    </div>
+  );
+};
+
+/** Copies a scrubbed diagnostic report (recent errors, failed requests, environment) for support. */
+const DiagnosticsSection: React.FC = () => {
+  const copyReport = async () => {
+    const ok = await copyText(buildReport());
+    if (ok) toast.success('Copied — paste it into the chat');
+    else toast.error('Could not copy the report. Please try again.');
+  };
+  return (
+    <div>
+      <p className={labelCls}>Diagnostics</p>
+      <button
+        type="button"
+        onClick={copyReport}
+        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium border border-border text-muted-foreground hover:text-primary hover:border-primary/50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+      >
+        <Copy className="w-3.5 h-3.5" />
+        Copy diagnostic report
+      </button>
+      <p className="mt-1.5 text-xs text-muted-foreground">Recent errors and technical details only. Emails and tokens are removed.</p>
+    </div>
+  );
+};
 
 interface UserSettingsModalProps {
   open: boolean;
@@ -893,6 +945,8 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
                   </div>
                   <p className="mt-1.5 text-xs text-muted-foreground">Shown under your name in member lists, profile cards and direct messages.</p>
                 </div>
+
+                <AppearanceSection />
               </section>
             )}
 
@@ -937,6 +991,10 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
                     <p className="text-sm text-foreground">{memberSince}</p>
                   </div>
                 )}
+
+                <div className="pt-4 border-t border-border">
+                  <DiagnosticsSection />
+                </div>
 
                 <div className="pt-4 border-t border-border">
                   <SubscriptionPanel />

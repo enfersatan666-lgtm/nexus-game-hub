@@ -38,10 +38,57 @@ export function friendlyError(err: unknown, fallback = 'Something went wrong. Pl
   if (lower.includes('exceeded the maximum allowed size') || lower.includes('payload too large') || lower.includes('too large')) {
     return 'This file is too large. The maximum size is 5 MB.';
   }
-  if (lower.includes('failed to fetch') || lower.includes('networkerror') || lower.includes('network request failed')) {
+  if (isNetworkError(err)) {
     return 'Network error. Check your connection and try again.';
   }
+  if (code === 'PGRST301' || code === 'PGRST303' || lower.includes('jwt expired') || lower.includes('invalid jwt')) {
+    return 'Your session has expired. Please sign in again.';
+  }
+  if (code === 'PGRST116' || lower.includes('json object requested, multiple (or no) rows returned')) {
+    return 'We could not find what you were looking for. It may have been deleted.';
+  }
+  if (code === '23503' || lower.includes('violates foreign key constraint')) {
+    return 'This item refers to something that no longer exists.';
+  }
+  if (code === '23502' || lower.includes('violates not-null constraint')) {
+    return 'A required value is missing.';
+  }
+  if (code === '57014' || lower.includes('statement timeout') || lower.includes('timed out') || lower.includes('timeout')) {
+    return 'The server took too long to answer. Please try again.';
+  }
+  if (code === '429' || lower.includes('too many requests') || lower.includes('rate limit')) {
+    return 'Too many requests. Please wait a moment and try again.';
+  }
+  const status = httpStatus(err);
+  if (status !== null && status >= 500) {
+    return 'The server is having trouble right now. Please try again in a moment.';
+  }
+  if (status === 401) return 'Your session has expired. Please sign in again.';
+  if (status === 403) return 'Permission denied. You are not allowed to do this.';
+  if (status === 404) return 'We could not find what you were looking for.';
+  if (status === 429) return 'Too many requests. Please wait a moment and try again.';
   return raw || fallback;
+}
+
+function httpStatus(err: unknown): number | null {
+  if (typeof err !== 'object' || err === null) return null;
+  const e = err as { status?: unknown; statusCode?: unknown };
+  const n = Number(e.status ?? e.statusCode);
+  return Number.isInteger(n) && n >= 100 && n <= 599 ? n : null;
+}
+
+/** True when the failure comes from the network itself (offline, DNS, CORS-less abort...), not from the server. */
+export function isNetworkError(err: unknown): boolean {
+  const lower = errorMessage(err, '').toLowerCase();
+  return (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('network request failed') ||
+    lower.includes('load failed') ||
+    lower.includes('fetch failed') ||
+    lower.includes('network error') ||
+    lower.includes('err_internet_disconnected')
+  );
 }
 
 // ---------------------------------------------------------------- IMAGES

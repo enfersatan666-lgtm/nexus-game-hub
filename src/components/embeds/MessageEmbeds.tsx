@@ -10,7 +10,7 @@ import { InlineImageEmbed, LinkPreviewCard, YouTubeCard } from './LinkPreviewCar
  * be hidden locally with its "x".
  */
 export const MessageEmbeds: React.FC<{
-  message: { id: string; content: string; status?: 'sending' | 'failed' };
+  message: { id: string; content: string; status?: 'sending' | 'failed' | 'queued' };
   /** Skip generic link cards (inline images and YouTube still render): used for authors the reader muted. */
   suppressLinkCards?: boolean;
 }> = ({ message, suppressLinkCards = false }) => {

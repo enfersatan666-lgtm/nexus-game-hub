@@ -10,6 +10,7 @@ type ChannelRow = ChannelWithCategory;
 export function useChannels(serverId: string | null) {
   const [channels, setChannels] = useState<ChannelRow[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
   const channelsRef = useRef<ChannelRow[]>([]);
   channelsRef.current = channels;
 
@@ -20,15 +21,17 @@ export function useChannels(serverId: string | null) {
     if (!serverId) { setChannels([]); return; }
     setLoading(true);
     try {
-      const { data, error } = await supabase
+      const { data, error: queryError } = await supabase
         .from('channels')
         .select('*')
         .eq('server_id', serverId)
         .order('position', { ascending: true });
 
-      if (error) throw error;
+      if (queryError) throw queryError;
       setChannels((data ?? []) as ChannelRow[]);
+      setError(false);
     } catch {
+      setError(true);
       toast.error('Failed to load channels');
     } finally {
       setLoading(false);
@@ -110,5 +113,5 @@ export function useChannels(serverId: string | null) {
     return () => { supabase.removeChannel(sub); };
   }, [serverId]);
 
-  return { channels, loading, createChannel, deleteChannel, updatePlacements, refetch: fetchChannels };
+  return { channels, loading, error, createChannel, deleteChannel, updatePlacements, refetch: fetchChannels };
 }

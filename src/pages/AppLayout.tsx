@@ -9,6 +9,7 @@ import UserSettingsModal from '@/pages/UserSettingsModal';
 import ServerSettingsModal from '@/pages/ServerSettingsModal';
 import { useApp } from '@/contexts/AppContext';
 import NotificationListener from '@/components/notifications/NotificationListener';
+import OfflineBanner from '@/components/system/OfflineBanner';
 import { useBillingReturn } from '@/components/billing/useBillingReturn';
 
 const AppLayout: React.FC = () => {
@@ -31,6 +32,7 @@ const AppLayout: React.FC = () => {
   return (
     <div className="nexus-mesh h-screen w-screen flex gap-3 p-3 overflow-hidden">
       <NotificationListener />
+      <OfflineBanner />
       <ServerSidebar
         onOpenSettings={() => setSettingsOpen(true)}
         onToggleChannels={() => setChannelsOpen(p => !p)}

@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useMessages, type LocalMessage } from '@/hooks/useMessages';
+import RetryPanel from '@/components/system/RetryPanel';
 import { useChannels } from '@/hooks/useChannels';
 import { useChannelPermissions } from '@/hooks/usePermissions';
 import { usePins } from '@/hooks/usePins';
@@ -67,6 +68,8 @@ interface ListProps {
   channelTopic: string | null;
   messages: LocalMessage[];
   loading: boolean;
+  loadError: boolean;
+  onReload: () => void;
   query: string;
   currentUserId: string;
   canModerate: boolean;
@@ -96,7 +99,7 @@ interface ListProps {
 }
 
 const MessageList: React.FC<ListProps> = ({
-  channelName, channelTopic, messages, loading, query, currentUserId, canModerate,
+  channelName, channelTopic, messages, loading, loadError, onReload, query, currentUserId, canModerate,
   onEdit, onRequestDelete, onRetry, onDiscard, getReactions, pinnedIds, extras, getNameColor, jump, hasMore, loadingOlder, onLoadOlder,
   myRoleIds, replyPreviews, threadSummaries, onReply, onOpenThread, onReport, onJumpToMessage, unread, onAtBottomChange,
 }) => {
@@ -202,6 +205,13 @@ const MessageList: React.FC<ListProps> = ({
   }, [jump, loading]);
 
   if (loading) return <MessageSkeleton />;
+  if (loadError && messages.length === 0) {
+    return (
+      <div className="flex flex-1 min-h-0 items-center justify-center">
+        <RetryPanel message="We could not load the messages. Check your connection and try again." onRetry={onReload} />
+      </div>
+    );
+  }
 
   return (
     <div className="relative flex-1 min-h-0">
@@ -353,7 +363,7 @@ const ChatArea: React.FC<ChatAreaSlots> = ({
   const { channels } = useChannels(selectedServerId);
   const channel = channels.find(c => c.id === selectedChannelId);
   const {
-    messages, loading, hasMore, loadingOlder, loadOlder, sendMessage, retryMessage, discardMessage, editMessage, deleteMessage,
+    messages, loading, loadError, reload, hasMore, loadingOlder, loadOlder, sendMessage, retryMessage, discardMessage, editMessage, deleteMessage,
     threadSummaries, lookupReply,
   } = useMessages(selectedChannelId);
 
@@ -625,6 +635,8 @@ const ChatArea: React.FC<ChatAreaSlots> = ({
         channelTopic={channel.topic}
         messages={messages}
         loading={loading || !lastReadReady}
+        loadError={loadError}
+        onReload={reload}
         query={query}
         currentUserId={user?.id ?? ''}
         canModerate={canPin}

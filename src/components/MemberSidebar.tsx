@@ -3,6 +3,7 @@ import { Clock } from 'lucide-react';
 import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { getInitials, getAvatarColor } from '@/data/mockData';
+import RetryPanel from '@/components/system/RetryPanel';
 import {
   useMembers, canChangeRole, canKick, assignableRoles,
   ROLE_LABELS, ROLE_BADGE_CLASSES, ROLE_TEXT_CLASSES,
@@ -149,7 +150,7 @@ const MemberRow: React.FC<RowProps> = ({ member, myRole, isSelf, rolesApi, nameC
 const MemberSidebar: React.FC = () => {
   const { showMembersSidebar, selectedServerId } = useApp();
   const { user } = useAuth();
-  const { members, loading, myRole, changeRole, kickMember } = useMembers(showMembersSidebar ? selectedServerId : null);
+  const { members, loading, error: membersError, refetch: refetchMembers, myRole, changeRole, kickMember } = useMembers(showMembersSidebar ? selectedServerId : null);
 
   const rolesApi = useRoles(showMembersSidebar ? selectedServerId : null);
   const perms = useServerPermissions(showMembersSidebar ? selectedServerId : null);
@@ -192,7 +193,10 @@ const MemberSidebar: React.FC = () => {
       {loading && members.length === 0 && (
         <p className="text-xs text-muted-foreground px-4" role="status">Loading members…</p>
       )}
-      {!loading && members.length === 0 && (
+      {!loading && membersError && members.length === 0 && (
+        <RetryPanel compact message="We could not load the members." onRetry={() => { void refetchMembers(); }} />
+      )}
+      {!loading && !membersError && members.length === 0 && (
         <p className="text-xs text-muted-foreground px-4">No members to show</p>
       )}
 

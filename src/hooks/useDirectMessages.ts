@@ -215,11 +215,12 @@ export function useDMConversations() {
   const [conversations, setConversations] = useState<DMConversation[]>([]);
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
   const fetchConversations = useCallback(async () => {
     if (!currentUserId) { setLoading(false); return; }
     try {
-      const [{ data }, { data: unreadRows }] = await Promise.all([
+      const [{ data, error: listError }, { data: unreadRows }] = await Promise.all([
         supabase
           .from('direct_messages')
           .select(`
@@ -237,7 +238,9 @@ export function useDMConversations() {
           .eq('read', false),
       ]);
 
+      if (listError) throw listError;
       if (!data) return;
+      setError(false);
 
       const unread: Record<string, number> = {};
       for (const row of (unreadRows ?? []) as { sender_id: string }[]) {
@@ -261,7 +264,8 @@ export function useDMConversations() {
       setConversations(Array.from(convMap.values()));
       setUnreadCounts(unread);
     } catch {
-      // silently fail: the list simply stays as it was
+      // the list stays as it was; the sidebar shows an inline Retry when it is empty
+      setError(true);
     } finally {
       setLoading(false);
     }
@@ -288,5 +292,5 @@ export function useDMConversations() {
 
   const totalUnread = Object.values(unreadCounts).reduce((s, v) => s + v, 0) + groupUnread;
 
-  return { conversations, totalUnread, loading, refetch: fetchConversations };
+  return { conversations, totalUnread, loading, error, refetch: fetchConversations };
 }

@@ -1,3 +1,4 @@
+import RetryPanel from '@/components/system/RetryPanel';
 import React, { useEffect, useMemo, useState } from 'react';
 import { MessageCircle, Search, Users, UsersRound } from 'lucide-react';
 import { format, isToday, isYesterday } from 'date-fns';
@@ -42,7 +43,7 @@ const ConversationList: React.FC<{ draftProfile: Profile | null; onNewGroup: () 
   const { user } = useAuth();
   const selfId = user?.id ?? '';
   const { selectedDMUserId, setSelectedDMUser, setAppView } = useApp();
-  const { conversations, loading } = useDMConversations();
+  const { conversations, loading, error: dmError, refetch: refetchDMs } = useDMConversations();
   const { groups, loading: groupsLoading } = useGroupConversations();
   const [search, setSearch] = useState('');
 
@@ -104,6 +105,8 @@ const ConversationList: React.FC<{ draftProfile: Profile | null; onNewGroup: () 
               <div className="flex-1 space-y-1.5"><Skeleton className="h-3 w-24" /><Skeleton className="h-2.5 w-32" /></div>
             </div>
           ))
+        ) : dmError && items.length === 0 ? (
+          <RetryPanel compact message="We could not load your conversations." onRetry={() => { void refetchDMs(); }} />
         ) : filtered.length === 0 ? (
           <div className="px-3 py-8 text-center">
             <p className="text-sm text-muted-foreground">{q ? 'No conversation matches your search.' : 'No conversations yet.'}</p>

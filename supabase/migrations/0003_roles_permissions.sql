@@ -75,6 +75,17 @@ create table if not exists public.server_emojis (
   unique (server_id, name)
 );
 
+-- Emoji images must be https URLs (blocks javascript:/data:/http tracking pixels). Idempotent.
+do $$
+begin
+  if not exists (select 1 from pg_constraint
+                 where conname = 'server_emojis_image_https' and conrelid = 'public.server_emojis'::regclass) then
+    alter table public.server_emojis
+      add constraint server_emojis_image_https check (image_url ~* '^https://[^[:space:]]+$') not valid;
+  end if;
+end;
+$$;
+
 alter table public.server_roles enable row level security;
 alter table public.member_roles enable row level security;
 alter table public.channel_overwrites enable row level security;
@@ -87,7 +98,7 @@ alter table public.server_emojis enable row level security;
 -- STABLE, with a pinned search_path.
 
 create or replace function public.perm_bit(name text)
-returns bigint language plpgsql immutable set search_path = public as $$
+returns bigint language plpgsql immutable set search_path = public, pg_temp as $$
 declare v bigint;
 begin
   v := case name
@@ -115,7 +126,7 @@ $$;
 
 -- Permissions of the @everyone role (= DEFAULT_EVERYONE_PERMS in permissionBits.ts = 7555).
 create or replace function public.perm_default_everyone()
-returns bigint language sql immutable set search_path = public as $$
+returns bigint language sql immutable set search_path = public, pg_temp as $$
   select public.perm_bit('VIEW_CHANNELS') | public.perm_bit('SEND_MESSAGES')
        | public.perm_bit('ADD_REACTIONS') | public.perm_bit('CREATE_INVITES')
        | public.perm_bit('CONNECT') | public.perm_bit('SPEAK') | public.perm_bit('VIDEO');
@@ -123,7 +134,7 @@ $$;
 
 -- INTERNAL. Server-level permissions of uid, or NULL when uid is not a member (nor the owner).
 create or replace function public._server_perms(sid uuid, uid uuid)
-returns bigint language plpgsql stable security definer set search_path = public as $$
+returns bigint language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
   v_role text;
   v_p bigint;
@@ -152,7 +163,7 @@ $$;
 
 -- INTERNAL. Highest role position of uid in the server (owner above admin above any role).
 create or replace function public.member_top_position(sid uuid, uid uuid)
-returns int language plpgsql stable security definer set search_path = public as $$
+returns int language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
   v_role text;
   v_pos int;
@@ -171,7 +182,7 @@ $$;
 -- INTERNAL. Channel permissions given the channel AND its server (does not read `channels`,
 -- so it also works for a row being inserted in the same statement, e.g. INSERT ... RETURNING).
 create or replace function public._channel_perms(cid uuid, sid uuid, uid uuid)
-returns bigint language plpgsql stable security definer set search_path = public as $$
+returns bigint language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
   v_base bigint;
   v_def uuid;
@@ -208,11 +219,15 @@ $$;
 
 -- PUBLIC API (contract). A caller may only inspect another user's permissions in a server
 -- where the caller is a member.
+-- Inspecting ANOTHER user's permissions (uid <> caller) is reserved to members holding
+-- MANAGE_ROLES or MANAGE_CHANNELS in that server (admins/owner included); anyone else gets 0.
+-- Otherwise a plain member could learn who can see a private channel.
 create or replace function public.server_permissions(sid uuid, uid uuid default auth.uid())
-returns bigint language plpgsql stable security definer set search_path = public as $$
+returns bigint language plpgsql stable security definer set search_path = public, pg_temp as $$
 begin
   if auth.uid() is not null and uid is distinct from auth.uid()
-     and public._server_perms(sid, auth.uid()) is null then
+     and (coalesce(public._server_perms(sid, auth.uid()), 0)
+          & (public.perm_bit('MANAGE_ROLES') | public.perm_bit('MANAGE_CHANNELS'))) = 0 then
     return 0;
   end if;
   return coalesce(public._server_perms(sid, uid), 0);
@@ -220,13 +235,14 @@ end;
 $$;
 
 create or replace function public.channel_permissions(cid uuid, uid uuid default auth.uid())
-returns bigint language plpgsql stable security definer set search_path = public as $$
+returns bigint language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare v_sid uuid;
 begin
-  v_sid := public.channel_server(cid);
+  select c.server_id into v_sid from channels c where c.id = cid;
   if v_sid is null then return 0; end if;
   if auth.uid() is not null and uid is distinct from auth.uid()
-     and public._server_perms(v_sid, auth.uid()) is null then
+     and (coalesce(public._server_perms(v_sid, auth.uid()), 0)
+          & (public.perm_bit('MANAGE_ROLES') | public.perm_bit('MANAGE_CHANNELS'))) = 0 then
     return 0;
   end if;
   return public._channel_perms(cid, v_sid, uid);
@@ -235,29 +251,33 @@ $$;
 
 -- NOTE: the second parameter is named p_bit (not "bit": reserved-ish type keyword in SQL).
 create or replace function public.has_server_perm(sid uuid, p_bit bigint)
-returns boolean language plpgsql stable security definer set search_path = public as $$
+returns boolean language plpgsql stable security definer set search_path = public, pg_temp as $$
 begin
-  return (public.server_permissions(sid, auth.uid()) & p_bit) = p_bit;
+  return (coalesce(public._server_perms(sid, auth.uid()), 0) & p_bit) = p_bit;
 end;
 $$;
 
+-- Hot path (evaluated per row by the messages / reactions / voice policies): no intermediate wrapper.
 create or replace function public.has_channel_perm(cid uuid, p_bit bigint)
-returns boolean language plpgsql stable security definer set search_path = public as $$
+returns boolean language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare v_sid uuid;
 begin
-  return (public.channel_permissions(cid, auth.uid()) & p_bit) = p_bit;
+  select c.server_id into v_sid from channels c where c.id = cid;
+  if v_sid is null then return false; end if;
+  return (public._channel_perms(cid, v_sid, auth.uid()) & p_bit) = p_bit;
 end;
 $$;
 
 -- Variant for policies on `channels` itself (cid/sid come from the row, no table read).
 create or replace function public.has_channel_perm_sid(cid uuid, sid uuid, p_bit bigint)
-returns boolean language plpgsql stable security definer set search_path = public as $$
+returns boolean language plpgsql stable security definer set search_path = public, pg_temp as $$
 begin
   return (public._channel_perms(cid, sid, auth.uid()) & p_bit) = p_bit;
 end;
 $$;
 
 create or replace function public.message_channel(mid uuid)
-returns uuid language sql stable security definer set search_path = public as $$
+returns uuid language sql stable security definer set search_path = public, pg_temp as $$
   select m.channel_id from messages m where m.id = mid;
 $$;
 
@@ -265,7 +285,7 @@ $$;
 -- anyone else can only kick plain 'member' base roles whose top role position is 0 or lower
 -- than their own. The owner can never be kicked.
 create or replace function public.can_kick_member(sid uuid, target uuid)
-returns boolean language plpgsql stable security definer set search_path = public as $$
+returns boolean language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
   v_actor uuid := auth.uid();
   v_arole text;
@@ -293,7 +313,7 @@ $$;
 
 -- Every new server gets its @everyone role (runs as definer, bypasses RLS).
 create or replace function public.create_default_role()
-returns trigger language plpgsql security definer set search_path = public as $$
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
 begin
   insert into server_roles (server_id, name, position, permissions, is_default)
   values (new.id, '@everyone', 0, public.perm_default_everyone(), true)
@@ -306,7 +326,7 @@ $$;
 -- Bypass: auth.uid() is null (SQL Editor / service role) for hierarchy checks; the default role
 -- is still protected from deletion and renaming for everybody.
 create or replace function public.guard_server_role()
-returns trigger language plpgsql security definer set search_path = public as $$
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   v_actor uuid := auth.uid();
   v_is_owner boolean;
@@ -381,7 +401,7 @@ $$;
 
 -- Privilege-escalation guard for role assignments (member_roles).
 create or replace function public.guard_member_role_assignment()
-returns trigger language plpgsql security definer set search_path = public as $$
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   v_actor uuid := auth.uid();
   v_role server_roles%rowtype;
@@ -441,7 +461,7 @@ $$;
 
 -- Guard for channel_overwrites (validates targets, bits, and non-escalation).
 create or replace function public.guard_channel_overwrite()
-returns trigger language plpgsql security definer set search_path = public as $$
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   v_actor uuid := auth.uid();
   v_sid uuid;
@@ -450,7 +470,38 @@ declare
   v_chan bigint;
   v_added bigint;
   v_role server_roles%rowtype;
+  v_released bigint;
 begin
+  if tg_op = 'DELETE' then
+    -- cascades (channel / role / member / server deleted) run nested: nothing to check
+    if v_actor is null or pg_trigger_depth() > 1 then return old; end if;
+    v_sid := public.channel_server(old.channel_id);
+    if v_sid is null then return old; end if;
+    v_perms := coalesce(public._server_perms(v_sid, v_actor), 0);
+    if (v_perms & public.perm_bit('MANAGE_CHANNELS')) = 0 then
+      raise exception 'MANAGE_CHANNELS permission required';
+    end if;
+    v_top := public.member_top_position(v_sid, v_actor);
+    if v_top >= 2147483646 then return old; end if;   -- owner / admin
+    v_chan := public._channel_perms(old.channel_id, v_sid, v_actor);
+    if (v_chan & public.perm_bit('VIEW_CHANNELS')) = 0 then
+      raise exception 'You cannot edit overwrites of a channel you cannot view';
+    end if;
+    if old.target_type = 'role' then
+      select * into v_role from server_roles where id = old.target_id;
+      if found and not v_role.is_default and v_role.position >= v_top then
+        raise exception 'You cannot edit overwrites of a role at or above your own highest role';
+      end if;
+    elsif old.target_id <> v_actor and public.member_top_position(v_sid, old.target_id) >= v_top then
+      raise exception 'You cannot edit overwrites of a member at or above your own highest role';
+    end if;
+    -- removing a deny = granting that bit: you cannot lift a deny on bits you lack yourself
+    if (old.deny & (~v_chan)) <> 0 then
+      raise exception 'You cannot lift a deny on permissions you do not have in this channel';
+    end if;
+    return old;
+  end if;
+
   if tg_op = 'UPDATE' then
     if new.channel_id is distinct from old.channel_id
        or new.target_type is distinct from old.target_type
@@ -480,10 +531,26 @@ begin
   if new.target_type = 'role' and not v_role.is_default and v_role.position >= v_top then
     raise exception 'You cannot edit overwrites of a role at or above your own highest role';
   end if;
-  if tg_op = 'UPDATE' then v_added := new.allow & (~old.allow); else v_added := new.allow; end if;
+  if new.target_type = 'member' and new.target_id <> v_actor
+     and public.member_top_position(v_sid, new.target_id) >= v_top then
+    raise exception 'You cannot edit overwrites of a member at or above your own highest role';
+  end if;
+  if tg_op = 'UPDATE' then
+    v_added := new.allow & (~old.allow);
+    v_released := old.deny & (~new.deny);
+  else
+    v_added := new.allow;
+    v_released := 0;
+  end if;
   v_chan := public._channel_perms(new.channel_id, v_sid, v_actor);
+  if (v_chan & public.perm_bit('VIEW_CHANNELS')) = 0 then
+    raise exception 'You cannot edit overwrites of a channel you cannot view';
+  end if;
   if (v_added & (~v_chan)) <> 0 then
     raise exception 'You cannot allow permissions you do not have in this channel';
+  end if;
+  if (v_released & (~v_chan)) <> 0 then
+    raise exception 'You cannot lift a deny on permissions you do not have in this channel';
   end if;
   return new;
 end;
@@ -491,7 +558,7 @@ $$;
 
 -- Custom emoji reactions must reference an emoji of the message's own server.
 create or replace function public.guard_message_reaction()
-returns trigger language plpgsql security definer set search_path = public as $$
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
 begin
   if new.emoji like 'custom:%' then
     if new.emoji !~ '^custom:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
@@ -511,7 +578,7 @@ $$;
 
 -- When a member leaves / is kicked: drop their role assignments and member overwrites.
 create or replace function public.cleanup_member_refs()
-returns trigger language plpgsql security definer set search_path = public as $$
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
 begin
   delete from member_roles where server_id = old.server_id and user_id = old.user_id;
   delete from channel_overwrites o
@@ -524,7 +591,7 @@ $$;
 
 -- When a role is deleted: drop the overwrites that targeted it.
 create or replace function public.cleanup_role_refs()
-returns trigger language plpgsql security definer set search_path = public as $$
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
 begin
   delete from channel_overwrites where target_type = 'role' and target_id = old.id;
   return old;
@@ -550,7 +617,7 @@ create trigger guard_member_role_assignment_trg before insert or update or delet
   for each row execute function public.guard_member_role_assignment();
 
 drop trigger if exists guard_channel_overwrite_trg on public.channel_overwrites;
-create trigger guard_channel_overwrite_trg before insert or update on public.channel_overwrites
+create trigger guard_channel_overwrite_trg before insert or update or delete on public.channel_overwrites
   for each row execute function public.guard_channel_overwrite();
 
 drop trigger if exists guard_message_reaction_trg on public.message_reactions;

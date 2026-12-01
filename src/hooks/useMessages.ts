@@ -5,6 +5,8 @@ import { toast } from 'sonner';
 import type { MessageWithProfile } from '@/types/database';
 
 export const MAX_MESSAGE_LENGTH = 4000;
+/** Messages fetched per page: the latest PAGE_SIZE first, older ones on demand. */
+export const PAGE_SIZE = 50;
 
 const PROFILE_SELECT = 'username, discriminator, avatar_url, status';
 const MESSAGE_SELECT = `*, profiles:user_id (${PROFILE_SELECT})`;
@@ -20,6 +22,8 @@ export function useMessages(channelId: string | null) {
   const [messages, setMessages] = useState<LocalMessage[]>([]);
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [sendingCount, setSendingCount] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const channelRef = useRef<string | null>(channelId);
   channelRef.current = channelId;
 
@@ -33,17 +37,48 @@ export function useMessages(channelId: string | null) {
         .from('messages')
         .select(`*, profiles:user_id (${PROFILE_SELECT})`)
         .eq('channel_id', channelId)
-        .order('created_at', { ascending: true })
-        .limit(100);
+        .order('created_at', { ascending: false })
+        .limit(PAGE_SIZE);
       if (error) throw error;
       if (channelRef.current !== channelId) return; // channel changed meanwhile
-      setMessages((data ?? []) as MessageWithProfile[]);
+      const rows = ((data ?? []) as MessageWithProfile[]).slice().reverse(); // oldest -> newest
+      setHasMore((data ?? []).length === PAGE_SIZE);
+      setMessages(rows);
     } catch {
       if (channelRef.current === channelId) toast.error('Failed to load messages');
     } finally {
       if (channelRef.current === channelId) setLoadedFor(channelId);
     }
   }, [channelId]);
+
+  /** Loads the page of messages just before the oldest one we have. */
+  const loadOlder = useCallback(async () => {
+    if (!channelId || loadingOlder || !hasMore) return;
+    const oldest = messagesRef.current.find(m => m.channel_id === channelId && !isTempId(m.id));
+    if (!oldest) return;
+    setLoadingOlder(true);
+    try {
+      const { data, error } = await supabase
+        .from('messages')
+        .select(MESSAGE_SELECT)
+        .eq('channel_id', channelId)
+        .lt('created_at', oldest.created_at)
+        .order('created_at', { ascending: false })
+        .limit(PAGE_SIZE);
+      if (error) throw error;
+      if (channelRef.current !== channelId) return;
+      const rows = ((data ?? []) as MessageWithProfile[]).slice().reverse();
+      setHasMore((data ?? []).length === PAGE_SIZE);
+      setMessages(prev => {
+        const known = new Set(prev.map(m => m.id));
+        return [...rows.filter(m => !known.has(m.id)), ...prev];
+      });
+    } catch {
+      toast.error('Failed to load older messages');
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [channelId, loadingOlder, hasMore]);
 
   /** Inserts the message on the server and swaps the optimistic copy for the real row. */
   const deliver = useCallback(async (tempId: string, chId: string, userId: string, content: string) => {
@@ -203,7 +238,7 @@ export function useMessages(channelId: string | null) {
   );
 
   return {
-    messages: channelMessages, loading, sending: sendingCount > 0,
+    messages: channelMessages, loading, sending: sendingCount > 0, hasMore, loadingOlder, loadOlder,
     sendMessage, retryMessage, discardMessage, editMessage, deleteMessage,
   };
 }

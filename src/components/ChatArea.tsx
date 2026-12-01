@@ -67,11 +67,14 @@ interface ListProps {
   getNameColor?: (userId: string) => string | undefined;
   /** Scrolls to and flashes a message (pinned messages panel). */
   jump: { id: string; n: number } | null;
+  hasMore: boolean;
+  loadingOlder: boolean;
+  onLoadOlder: () => void;
 }
 
 const MessageList: React.FC<ListProps> = ({
   channelName, channelTopic, messages, loading, query, currentUserId, canModerate,
-  onEdit, onRequestDelete, onRetry, onDiscard, getReactions, pinnedIds, extras, getNameColor, jump,
+  onEdit, onRequestDelete, onRetry, onDiscard, getReactions, pinnedIds, extras, getNameColor, jump, hasMore, loadingOlder, onLoadOlder,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
@@ -164,7 +167,20 @@ const MessageList: React.FC<ListProps> = ({
         aria-label={`Messages in #${channelName}`}
         className="h-full overflow-y-auto pb-4"
       >
-        {!searching && (
+        {!searching && hasMore && (
+          <div className="flex justify-center px-4 pt-4">
+            <button
+              type="button"
+              onClick={onLoadOlder}
+              disabled={loadingOlder}
+              className="nexus-tag rounded-full border border-border px-3 py-1.5 text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary disabled:opacity-60"
+            >
+              {loadingOlder ? 'Loading…' : 'Load older messages'}
+            </button>
+          </div>
+        )}
+
+        {!searching && !hasMore && (
           <div className="px-4 pt-6 pb-4">
             <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-xl border border-primary/40 bg-nexus-darkest text-primary">
               <Hash className="h-7 w-7" />
@@ -402,7 +418,7 @@ const ChatArea: React.FC = () => {
   const { channels } = useChannels(selectedServerId);
   const channel = channels.find(c => c.id === selectedChannelId);
   const {
-    messages, loading, sendMessage, retryMessage, discardMessage, editMessage, deleteMessage,
+    messages, loading, hasMore, loadingOlder, loadOlder, sendMessage, retryMessage, discardMessage, editMessage, deleteMessage,
   } = useMessages(selectedChannelId);
 
   const { can } = useChannelPermissions(selectedServerId, selectedChannelId);
@@ -548,6 +564,9 @@ const ChatArea: React.FC = () => {
         extras={extras}
         getNameColor={getNameColor}
         jump={jump}
+        hasMore={hasMore}
+        loadingOlder={loadingOlder}
+        onLoadOlder={loadOlder}
       />
 
       <MessageInput key={channel.id} channelName={channel.name} disabled={!user} locked={!canSend} customEmojis={emojis} sendMessage={sendMessage} />

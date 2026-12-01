@@ -2,6 +2,7 @@ import React from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { Hash, Mic, MessageCircle, ShieldCheck } from 'lucide-react';
 import NexusLogo from '@/components/NexusLogo';
+import LegalLinks from '@/components/auth/LegalLinks';
 
 const VIOLET = 'hsl(var(--nexus-violet, 265 85% 66%))';
 const TEAL = 'hsl(var(--nexus-accent))';
@@ -101,7 +102,10 @@ const AuthShell: React.FC<AuthShellProps> = ({ title, subtitle, children, footer
           {!subtitle && <div className="mb-6" />}
           {children}
         </div>
-        {footer && <div className="text-center text-sm text-muted-foreground mt-6">{footer}</div>}
+        <div className="text-center text-sm text-muted-foreground mt-6">
+          {footer}
+          <LegalLinks />
+        </div>
       </motion.div>
     </main>
   </div>

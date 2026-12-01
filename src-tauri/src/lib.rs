@@ -14,6 +14,7 @@ async fn check_for_update(app: tauri::AppHandle) -> tauri_plugin_updater::Result
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {

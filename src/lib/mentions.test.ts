@@ -57,7 +57,7 @@ describe('findMentionQuery / applyMentionCompletion', () => {
   });
   it('replaces the query and adds a trailing space', () => {
     expect(applyMentionCompletion('hi @al', 3, 6, '@Alice')).toEqual({ text: 'hi @Alice ', caret: 10 });
-    expect(applyMentionCompletion('hi @al there', 3, 6, '@Alice')).toEqual({ text: 'hi @Alice  there'.replace('  ', ' '), caret: 10 });
+    expect(applyMentionCompletion('hi @al there', 3, 6, '@Alice')).toEqual({ text: 'hi @Alice there', caret: 10 });
   });
 });
 

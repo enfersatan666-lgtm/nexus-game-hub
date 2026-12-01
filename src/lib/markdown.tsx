@@ -1,11 +1,13 @@
 import React from 'react';
 import { countGraphemes, isUnicodeEmojiOnly, JUMBO_MAX_EMOJIS, type EmojiMap } from '@/lib/emoji';
+import { ROLE_TOKEN_STICKY, USER_TOKEN_STICKY, type MentionResolver } from '@/lib/mentions';
 
 /**
  * Minimal, safe inline markdown renderer. Produces React elements only (no
  * dangerouslySetInnerHTML), so message content can never inject markup.
  *
  * Supported: ```code block```, `inline code`, **bold**, *italic*, http(s) links,
+ * mention tokens (<@userId>, <@&roleId>, @everyone; names are resolved at render time),
  * and ':name:' custom emojis (only when an emoji map is supplied; the image URL
  * always comes from the map, never from the message text).
  */
@@ -17,7 +19,8 @@ export type MdNode =
   | { type: 'bold'; children: MdNode[] }
   | { type: 'italic'; children: MdNode[] }
   | { type: 'link'; href: string; value: string }
-  | { type: 'emoji'; name: string; url: string };
+  | { type: 'emoji'; name: string; url: string }
+  | { type: 'mention'; kind: 'user' | 'role' | 'everyone'; id: string };
 
 const URL_RE = /https?:\/\/[^\s<>"']+/y;
 const TRAILING_PUNCT = /[.,;:!?)\]}'"]+$/;
@@ -100,6 +103,21 @@ export function parseInline(src: string, emojis?: EmojiMap): MdNode[] {
       }
     }
 
+    // mentions: <@userId>, <@&roleId>, @everyone
+    if (ch === '<') {
+      ROLE_TOKEN_STICKY.lastIndex = i;
+      const r = ROLE_TOKEN_STICKY.exec(src);
+      if (r) { nodes.push({ type: 'mention', kind: 'role', id: r[1].toLowerCase() }); i += r[0].length; continue; }
+      USER_TOKEN_STICKY.lastIndex = i;
+      const u = USER_TOKEN_STICKY.exec(src);
+      if (u) { nodes.push({ type: 'mention', kind: 'user', id: u[1].toLowerCase() }); i += u[0].length; continue; }
+    }
+    if (ch === '@' && src.startsWith('@everyone', i) && !/[\w<]/.test(src[i - 1] ?? ' ') && !/\w/.test(src[i + 9] ?? ' ')) {
+      nodes.push({ type: 'mention', kind: 'everyone', id: 'everyone' });
+      i += 9;
+      continue;
+    }
+
     // custom emoji :name:
     if (ch === ':' && emojis && emojis.size > 0) {
       EMOJI_RE.lastIndex = i;
@@ -173,7 +191,48 @@ function highlightText(text: string, query: string | undefined, key: string): Re
   return parts;
 }
 
-function renderNodes(nodes: MdNode[], highlight: string | undefined, prefix: string, jumbo = false): React.ReactNode[] {
+/** How mention nodes are displayed. `everyone: false` renders a literal @everyone as plain text. */
+export interface MentionRenderOptions {
+  resolver: MentionResolver;
+  currentUserId?: string;
+  everyone?: boolean;
+}
+
+const PILL = 'inline rounded px-1 py-px font-medium';
+
+function renderMention(node: Extract<MdNode, { type: 'mention' }>, key: string, opts: MentionRenderOptions | undefined): React.ReactNode {
+  if (node.kind === 'everyone') {
+    if (!opts?.everyone) return <React.Fragment key={key}>@everyone</React.Fragment>;
+    return <span key={key} className={`${PILL} bg-nexus-yellow/20 text-nexus-yellow`} data-mention="everyone">@everyone</span>;
+  }
+  if (node.kind === 'role') {
+    const role = opts?.resolver.role(node.id);
+    if (!role) return <span key={key} className={`${PILL} bg-muted text-muted-foreground`} data-mention="unknown">@unknown</span>;
+    const color = role.color && /^#[0-9a-fA-F]{6}$/.test(role.color) ? role.color : null;
+    return (
+      <span
+        key={key}
+        data-mention="role"
+        className={`${PILL} ${color ? '' : 'bg-primary/15 text-primary'}`}
+        style={color ? { color, backgroundColor: `${color}26` } : undefined}
+      >
+        @{role.name}
+      </span>
+    );
+  }
+  const user = opts?.resolver.user(node.id);
+  if (!user) return <span key={key} className={`${PILL} bg-muted text-muted-foreground`} data-mention="unknown">@unknown</span>;
+  const me = !!opts?.currentUserId && opts.currentUserId.toLowerCase() === node.id;
+  return (
+    <span key={key} data-mention="user" className={`${PILL} ${me ? 'bg-primary/30 text-primary' : 'bg-primary/15 text-primary'}`}>
+      @{user.name}
+    </span>
+  );
+}
+
+function renderNodes(
+  nodes: MdNode[], highlight: string | undefined, prefix: string, jumbo = false, mentions?: MentionRenderOptions,
+): React.ReactNode[] {
   return nodes.map((node, i) => {
     const key = `${prefix}${i}`;
     switch (node.type) {
@@ -192,9 +251,9 @@ function renderNodes(nodes: MdNode[], highlight: string | undefined, prefix: str
           </pre>
         );
       case 'bold':
-        return <strong key={key} className="font-semibold text-foreground">{renderNodes(node.children, highlight, `${key}.`, jumbo)}</strong>;
+        return <strong key={key} className="font-semibold text-foreground">{renderNodes(node.children, highlight, `${key}.`, jumbo, mentions)}</strong>;
       case 'italic':
-        return <em key={key}>{renderNodes(node.children, highlight, `${key}.`, jumbo)}</em>;
+        return <em key={key}>{renderNodes(node.children, highlight, `${key}.`, jumbo, mentions)}</em>;
       case 'emoji':
         return (
           <img
@@ -207,6 +266,8 @@ function renderNodes(nodes: MdNode[], highlight: string | undefined, prefix: str
             className={`inline-block object-contain align-[-0.3em] ${jumbo ? 'h-10 w-10' : 'h-6 w-6'}`}
           />
         );
+      case 'mention':
+        return renderMention(node, key, mentions);
       case 'link':
         return (
           <a
@@ -242,15 +303,15 @@ export function isJumbo(nodes: MdNode[]): boolean {
 
 export function renderMarkdown(
   content: string,
-  options: { highlight?: string; emojis?: EmojiMap } = {},
+  options: { highlight?: string; emojis?: EmojiMap; mentions?: MentionRenderOptions } = {},
 ): React.ReactNode[] {
   const nodes = parseMarkdown(content, options.emojis);
   if (isJumbo(nodes)) {
     return [
       <span key="jumbo" className="text-[2rem] leading-[2.5rem]">
-        {renderNodes(nodes, options.highlight, 'md', true)}
+        {renderNodes(nodes, options.highlight, 'md', true, options.mentions)}
       </span>,
     ];
   }
-  return renderNodes(nodes, options.highlight, 'md');
+  return renderNodes(nodes, options.highlight, 'md', false, options.mentions);
 }

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   X, Settings, Users, Link2, Trash2, Camera, Copy, Check, AlertTriangle, Undo2, Loader2, AlertCircle,
-  Plus, Search, UserMinus, Shield, Smile,
+  Plus, Search, UserMinus, Shield, Smile, Gavel, Flag, ScrollText, Clock,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { format, formatDistanceToNowStrict } from 'date-fns';
@@ -17,9 +17,24 @@ import { useRoles } from '@/hooks/useRoles';
 import RolesTab from '@/components/roles/RolesTab';
 import { EmojiSettings } from '@/components/settings/EmojiSettings';
 import { MemberRoleChips, MemberRolesPopover } from '@/components/roles/MemberRolesControls';
-import type { MemberRole, ServerInvite, ServerRow } from '@/types/database';
+import { useServerPermissions } from '@/hooks/usePermissions';
+import { PERM } from '@/lib/permissionBits';
+import { useOpenReportCount, useTimeouts } from '@/hooks/useModeration';
+import AuditLogTab from '@/components/moderation/AuditLogTab';
+import BansTab from '@/components/moderation/BansTab';
+import ReportsTab from '@/components/moderation/ReportsTab';
+import BanMemberDialog from '@/components/moderation/BanMemberDialog';
+import { TimeoutDropdown } from '@/components/moderation/TimeoutMenus';
+import { canModerateTarget, timeoutRemainingLabel } from '@/components/moderation/moderationUtils';
+import type { MemberRole, ServerInvite, ServerRow as BaseServerRow } from '@/types/database';
 
-type Tab = 'overview' | 'roles' | 'emojis' | 'members' | 'invites' | 'delete';
+/** servers row incl. the welcome columns added by migration 0004. */
+type ServerRow = BaseServerRow & { welcome_title?: string | null; welcome_message?: string | null };
+
+const WELCOME_TITLE_MAX = 100;
+const WELCOME_MESSAGE_MAX = 1000;
+
+type Tab = 'overview' | 'roles' | 'emojis' | 'members' | 'invites' | 'bans' | 'reports' | 'audit' | 'delete';
 
 const ROLE_NAMES: Record<MemberRole, string> = {
   owner: 'Owner',
@@ -83,6 +98,8 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
   const { setSelectedServer, notifyServersChanged } = useApp();
   const { members, loading: membersLoading, myRole, changeRole, kickMember } = useMembers(open ? serverId : null);
   const rolesApi = useRoles(open ? serverId : null);
+  const perms = useServerPermissions(open ? serverId : null);
+  const { untilByUser, now: timeoutNow } = useTimeouts(open ? serverId : null);
 
   const [tab, setTab] = useState<Tab>('overview');
   const [server, setServer] = useState<ServerRow | null>(null);
@@ -90,6 +107,8 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
 
   // Overview draft
   const [name, setName] = useState('');
+  const [welcomeTitle, setWelcomeTitle] = useState('');
+  const [welcomeMessage, setWelcomeMessage] = useState('');
   const [iconFile, setIconFile] = useState<File | null>(null);
   const [iconRemoved, setIconRemoved] = useState(false);
   const [cropFile, setCropFile] = useState<File | null>(null);
@@ -103,6 +122,7 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
   // Members
   const [memberQuery, setMemberQuery] = useState('');
   const [kickTarget, setKickTarget] = useState<string | null>(null);
+  const [banTarget, setBanTarget] = useState<{ userId: string; name: string } | null>(null);
 
   // Invites
   const [invites, setInvites] = useState<ServerInvite[]>([]);
@@ -121,9 +141,26 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
   const isOwner = !!server && server.owner_id === user?.id;
   const canEditServer = myRole === 'owner' || myRole === 'admin';
   const canManageInvites = myRole === 'owner' || myRole === 'admin' || myRole === 'moderator';
+  const canKickPerm = perms.can(PERM.KICK_MEMBERS);
+  const canSeeAudit = perms.can(PERM.MANAGE_SERVER) || myRole === 'owner' || myRole === 'admin';
+  const canSeeBans = canKickPerm;
+  const canSeeReports = canKickPerm || perms.can(PERM.MANAGE_MESSAGES);
+  const openReports = useOpenReportCount(open ? serverId : null, canSeeReports);
+
+  const topPositionOf = (userId: string) => rolesApi.rolesOfMember(userId).reduce((m, r) => Math.max(m, r.position), 0);
+  const canModerateUser = (userId: string): boolean => {
+    const m = members.find(x => x.user_id === userId);
+    if (!m) return false;
+    return canModerateTarget({
+      canKickPerm, isSelf: userId === user?.id, myRole, targetRole: m.role,
+      myTopPosition: rolesApi.myTopPosition, targetTopPosition: topPositionOf(userId),
+    });
+  };
 
   const resetOverviewDraft = useCallback((s: ServerRow | null) => {
     setName(s?.name ?? '');
+    setWelcomeTitle(s?.welcome_title ?? '');
+    setWelcomeMessage(s?.welcome_message ?? '');
     setIconFile(null);
     setIconRemoved(false);
     setCropFile(null);
@@ -139,6 +176,7 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
     setServerError(null);
     setDeleteInput('');
     setKickTarget(null);
+    setBanTarget(null);
     setRevokeTarget(null);
     setMemberQuery('');
     (async () => {
@@ -172,7 +210,11 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
     if (open && tab === 'invites' && canManageInvites) fetchInvites();
   }, [open, tab, canManageInvites, fetchInvites]);
 
-  const dirty = !!server && (name.trim() !== server.name || !!iconFile || iconRemoved);
+  const dirty = !!server && (
+    name.trim() !== server.name || !!iconFile || iconRemoved
+    || welcomeTitle.trim() !== (server.welcome_title ?? '')
+    || welcomeMessage.trim() !== (server.welcome_message ?? '')
+  );
 
   const requestClose = useCallback(() => {
     if (saving || deleting) return;
@@ -182,7 +224,12 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !cropFile && !e.defaultPrevented) requestClose(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || cropFile || e.defaultPrevented) return;
+      // A nested Radix dialog (ban, report...) handles Escape itself.
+      if (document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"]')) return;
+      requestClose();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, requestClose, cropFile]);
@@ -220,8 +267,12 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
     setFormError(null);
     setConfirmDiscard(false);
     try {
-      const patch: { name?: string; icon_url?: string | null } = {};
+      const patch: { name?: string; icon_url?: string | null; welcome_title?: string | null; welcome_message?: string | null } = {};
       if (trimmed !== server.name) patch.name = trimmed;
+      const wt = welcomeTitle.trim();
+      const wm = welcomeMessage.trim();
+      if (wt !== (server.welcome_title ?? '')) patch.welcome_title = wt || null;
+      if (wm !== (server.welcome_message ?? '')) patch.welcome_message = wm || null;
       if (iconFile) {
         try { patch.icon_url = await uploadPublicImage(user.id, `server-${serverId}`, iconFile); }
         catch (e) { throw new Error('Icon upload failed. ' + friendlyError(e)); }
@@ -323,12 +374,15 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
   const iconUrl = iconRemoved ? null : iconPreview ?? server?.icon_url ?? null;
   const shownName = name.trim() || server?.name || 'Server';
 
-  const tabs: { id: Tab; label: string; icon: React.ReactNode; danger?: boolean }[] = [
+  const tabs: { id: Tab; label: string; icon: React.ReactNode; danger?: boolean; badge?: number }[] = [
     { id: 'overview', label: 'Overview', icon: <Settings className="w-4 h-4" /> },
     { id: 'roles', label: 'Roles', icon: <Shield className="w-4 h-4" /> },
     { id: 'emojis', label: 'Emojis', icon: <Smile className="w-4 h-4" /> },
     { id: 'members', label: 'Members', icon: <Users className="w-4 h-4" /> },
     { id: 'invites', label: 'Invites', icon: <Link2 className="w-4 h-4" /> },
+    ...(canSeeBans ? [{ id: 'bans' as Tab, label: 'Bans', icon: <Gavel className="w-4 h-4" /> }] : []),
+    ...(canSeeReports ? [{ id: 'reports' as Tab, label: 'Reports', icon: <Flag className="w-4 h-4" />, badge: openReports }] : []),
+    ...(canSeeAudit ? [{ id: 'audit' as Tab, label: 'Audit log', icon: <ScrollText className="w-4 h-4" /> }] : []),
     ...(isOwner ? [{ id: 'delete' as Tab, label: 'Delete server', icon: <Trash2 className="w-4 h-4" />, danger: true }] : []),
   ];
 
@@ -377,6 +431,14 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
               >
                 {t.icon}
                 {t.label}
+                {!!t.badge && t.badge > 0 && (
+                  <span
+                    aria-label={`${t.badge} open`}
+                    className="ml-auto min-w-[1.25rem] px-1.5 py-0.5 rounded-full bg-nexus-red text-white text-[10px] font-semibold text-center tabular-nums"
+                  >
+                    {t.badge > 99 ? '99+' : t.badge}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -410,7 +472,7 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
                 <header>
                   <h3 className="text-xl font-bold text-foreground">Overview</h3>
                   <p className="text-sm text-muted-foreground">
-                    {canEditServer ? 'Name and icon of your server.' : 'Only admins and the owner can edit these settings.'}
+                    {canEditServer ? 'Name, icon and welcome message of your server.' : 'Only admins and the owner can edit these settings.'}
                   </p>
                 </header>
 
@@ -500,6 +562,38 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
                   />
                 </div>
 
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="ss-welcome-title" className={labelCls}>Welcome title</label>
+                    <span className="text-[11px] tabular-nums text-muted-foreground">{welcomeTitle.length}/{WELCOME_TITLE_MAX}</span>
+                  </div>
+                  <input
+                    id="ss-welcome-title"
+                    value={welcomeTitle}
+                    disabled={!canEditServer}
+                    placeholder="Welcome to the server!"
+                    onChange={e => setWelcomeTitle(e.target.value.slice(0, WELCOME_TITLE_MAX))}
+                    className={inputCls}
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="ss-welcome-message" className={labelCls}>Welcome message</label>
+                    <span className="text-[11px] tabular-nums text-muted-foreground">{welcomeMessage.length}/{WELCOME_MESSAGE_MAX}</span>
+                  </div>
+                  <textarea
+                    id="ss-welcome-message"
+                    value={welcomeMessage}
+                    disabled={!canEditServer}
+                    rows={5}
+                    placeholder="Tell new members what this server is about and where to start."
+                    onChange={e => setWelcomeMessage(e.target.value.slice(0, WELCOME_MESSAGE_MAX))}
+                    className={`${inputCls} resize-y`}
+                  />
+                  <p className="mt-1 text-[11px] text-muted-foreground">Shown to people who join this server.</p>
+                </div>
+
                 <dl className="grid grid-cols-2 gap-4 text-sm">
                   <div>
                     <dt className={labelCls}>Created</dt>
@@ -561,6 +655,8 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
                       const isSelf = m.user_id === user?.id;
                       const roleChoices = !isSelf && canChangeRole(myRole, m.role) ? assignableRoles(myRole) : [];
                       const kickable = !isSelf && canKick(myRole, m.role);
+                      const moderable = canModerateUser(m.user_id);
+                      const timedUntil = untilByUser.get(m.user_id);
                       const mname = m.profiles?.username ?? 'Unknown user';
                       return (
                         <li key={m.id} className="flex flex-wrap items-center gap-3 p-3 rounded-lg hover:bg-nexus-light/10 transition-colors">
@@ -578,6 +674,11 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
                               {isSelf && <span className="ml-2 text-[10px] text-primary">(you)</span>}
                             </p>
                             <p className="text-[11px] text-muted-foreground">Joined {format(new Date(m.joined_at), 'MMM d, yyyy')}</p>
+                            {timedUntil && (
+                              <p className="inline-flex items-center gap-1 text-[11px] text-nexus-yellow">
+                                <Clock className="w-3 h-3" /> Timed out ({timeoutRemainingLabel(timedUntil, timeoutNow)} left)
+                              </p>
+                            )}
                             <MemberRoleChips api={rolesApi} userId={m.user_id} />
                           </div>
                           <MemberRolesPopover api={rolesApi} userId={m.user_id} username={mname} />
@@ -595,6 +696,19 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
                             </select>
                           ) : (
                             <span className={`text-[10px] uppercase font-semibold px-2 py-0.5 rounded ${ROLE_BADGE_CLASSES[m.role]}`}>{ROLE_NAMES[m.role]}</span>
+                          )}
+
+                          {moderable && (
+                            <>
+                              <TimeoutDropdown serverId={serverId} userId={m.user_id} username={mname} timedOut={!!timedUntil} />
+                              <button
+                                onClick={() => setBanTarget({ userId: m.user_id, name: mname })}
+                                aria-label={`Ban ${mname}`}
+                                className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-nexus-red transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
+                              >
+                                <Gavel className="w-3.5 h-3.5" /> Ban
+                              </button>
+                            </>
                           )}
 
                           {kickable && (kickTarget === m.id ? (
@@ -724,6 +838,28 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
                   </>
                 )}
               </section>
+            )}
+
+            {/* ------------------------------------------------ BANS / REPORTS / AUDIT */}
+            {server && tab === 'bans' && canSeeBans && <BansTab serverId={serverId} />}
+            {server && tab === 'reports' && canSeeReports && (
+              <ReportsTab
+                serverId={serverId}
+                myUserId={user?.id}
+                canDeleteMessages={perms.can(PERM.MANAGE_MESSAGES)}
+                canModerateUser={canModerateUser}
+              />
+            )}
+            {server && tab === 'audit' && canSeeAudit && <AuditLogTab serverId={serverId} rolesApi={rolesApi} />}
+
+            {banTarget && (
+              <BanMemberDialog
+                open
+                onOpenChange={o => { if (!o) setBanTarget(null); }}
+                serverId={serverId}
+                userId={banTarget.userId}
+                username={banTarget.name}
+              />
             )}
 
             {/* ------------------------------------------------ DELETE */}

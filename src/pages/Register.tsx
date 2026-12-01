@@ -107,8 +107,13 @@ const Register: React.FC = () => {
           showToggle={false} value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} error={confirmError}
         />
         <label className="flex items-start gap-2 cursor-pointer select-none">
-          <input type="checkbox" checked={agreed} onChange={e => setAgreed(e.target.checked)} className="w-4 h-4 mt-0.5 rounded border-border bg-nexus-darkest accent-primary" />
-          <span className="text-xs text-muted-foreground">I'm at least 13 years old and agree to be respectful to other members.</span>
+          <input type="checkbox" required aria-required="true" checked={agreed} onChange={e => setAgreed(e.target.checked)} className="w-4 h-4 mt-0.5 rounded border-border bg-nexus-darkest accent-primary" />
+          <span className="text-xs text-muted-foreground">
+            I am at least 15 years old and agree to the{' '}
+            <Link to="/legal/terms" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Terms of Service</Link>
+            {' '}and{' '}
+            <Link to="/legal/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Privacy Policy</Link>
+          </span>
         </label>
         <SubmitButton loading={loading} loadingText="Creating account…" disabled={!canSubmit}>Create account</SubmitButton>
       </form>

@@ -7,6 +7,7 @@ import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useChannels } from '@/hooks/useChannels';
 import { useVoicePresenceCounts, joinVoiceChannel, leaveVoiceChannel } from '@/hooks/useVoicePresence';
+import VoiceParticipants from '@/components/voice/VoiceParticipants';
 import { getInitials, getAvatarColor } from '@/data/mockData';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -335,7 +336,8 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
                     const canConnect = perms.channel(ch.id).can(PERM.CONNECT);
                     const blocked = !isActive && !canConnect;
                     return (
-                      <ChannelRowShell key={ch.id} channel={ch} canManage={canManageChannels} onOpenSettings={setSettingsChannelId}>
+                      <React.Fragment key={ch.id}>
+                      <ChannelRowShell channel={ch} canManage={canManageChannels} onOpenSettings={setSettingsChannelId}>
                         <button
                           onClick={() => handleJoinVoice(ch)}
                           disabled={blocked}
@@ -359,6 +361,8 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
                           )}
                         </button>
                       </ChannelRowShell>
+                      <VoiceParticipants channelId={ch.id} />
+                      </React.Fragment>
                     );
                   })}
                 </div>

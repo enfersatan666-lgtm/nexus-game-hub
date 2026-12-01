@@ -83,7 +83,7 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ channelId, channelName, 
   const handleLeave = () => { voiceSession.leave(); onLeave(); };
 
   const inThisChannel = s.channelId === channelId;
-  const participants = inThisChannel ? s.participants : [];
+  const participants = useMemo(() => (inThisChannel ? s.participants : []), [inThisChannel, s.participants]);
   const pinned = resolvePinned(pinnedRaw, participants.map(p => p.userId));
   const togglePin = (id: string) => setPinnedRaw(cur => (cur === id ? null : id));
   const cols = gridColumns(participants.length);

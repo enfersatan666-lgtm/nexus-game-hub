@@ -7,3 +7,4 @@ export { VoiceSession } from './session';
 export type { VoiceSessionState, ParticipantInfo, MicStatus, Phase, DeviceOption, JoinParams, VoiceSessionDeps } from './session';
 export { MicTest } from './micTest';
 export { createSupabaseSignaling } from './supabaseSignaling';
+export * from './layout';

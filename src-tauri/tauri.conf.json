@@ -28,8 +28,8 @@
         "img-src": "'self' data: blob: https://*.supabase.co",
         "media-src": "'self' blob: data: https://*.supabase.co",
         "font-src": "'self' data:",
-        "connect-src": "'self' ipc: http://ipc.localhost https://*.supabase.co wss://*.supabase.co https://meet.jit.si wss://meet.jit.si https://8x8.vc wss://8x8.vc https://*.8x8.vc wss://*.8x8.vc https://github.com https://objects.githubusercontent.com https://release-assets.githubusercontent.com",
-        "frame-src": "https://meet.jit.si https://8x8.vc https://*.8x8.vc",
+        "connect-src": "'self' ipc: http://ipc.localhost https://*.supabase.co wss://*.supabase.co https://github.com https://objects.githubusercontent.com https://release-assets.githubusercontent.com",
+        "frame-src": "'none'",
         "worker-src": "'self' blob:",
         "object-src": "'none'",
         "base-uri": "'self'"

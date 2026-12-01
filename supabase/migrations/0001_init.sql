@@ -336,8 +336,9 @@ create policy members_update on public.server_members for update to authenticate
 create policy members_delete on public.server_members for delete to authenticated
   using (
     (user_id = auth.uid() and role <> 'owner')
-    or (public.is_server_staff(server_id) and role not in ('owner','admin'))
-    or (public.is_server_admin(server_id) and role <> 'owner')
+    or (public.server_role(server_id) = 'owner' and role <> 'owner')
+    or (public.server_role(server_id) = 'admin' and role in ('member','moderator'))
+    or (public.server_role(server_id) = 'moderator' and role = 'member')
   );
 
 -- channels
@@ -370,28 +371,43 @@ create policy dm_update on public.direct_messages for update to authenticated
   using (receiver_id = auth.uid()) with check (receiver_id = auth.uid());
 
 -- friends
+-- Le bloque ne voit pas la ligne de blocage (confidentialite)
 create policy friends_select on public.friends for select to authenticated
-  using (user_id = auth.uid() or friend_id = auth.uid());
+  using (user_id = auth.uid() or (friend_id = auth.uid() and status <> 'blocked'));
+-- Demande (pending), blocage, ou acceptation reciproque d'une demande recue
 create policy friends_insert on public.friends for insert to authenticated
-  with check (user_id = auth.uid());
-create policy friends_update on public.friends for update to authenticated
-  using (user_id = auth.uid() or friend_id = auth.uid())
-  with check (user_id = auth.uid() or friend_id = auth.uid());
+  with check (
+    user_id = auth.uid() and (
+      status = 'blocked'
+      or (status = 'pending' and not public.is_blocked_between(user_id, friend_id))
+      or (status = 'accepted' and public.has_friend_request(friend_id, user_id))
+    )
+  );
+-- Le destinataire accepte une demande en attente
+create policy friends_update_recipient on public.friends for update to authenticated
+  using (friend_id = auth.uid() and status = 'pending')
+  with check (friend_id = auth.uid() and status = 'accepted');
+-- L'auteur de la ligne peut bloquer, ou accepter si une demande inverse existe
+create policy friends_update_owner on public.friends for update to authenticated
+  using (user_id = auth.uid())
+  with check (
+    user_id = auth.uid() and (
+      status = 'blocked'
+      or (status = 'accepted' and public.has_friend_request(friend_id, user_id))
+    )
+  );
+-- Un utilisateur bloque ne peut pas supprimer son propre blocage
 create policy friends_delete on public.friends for delete to authenticated
-  using (user_id = auth.uid() or friend_id = auth.uid());
+  using (user_id = auth.uid() or (friend_id = auth.uid() and status <> 'blocked'));
 
--- server_invites : lecture par code pour tout connecte (page d'invitation)
-create policy invites_select on public.server_invites for select to authenticated using (true);
+-- server_invites : visibles uniquement par le staff ; les non-membres passent par
+-- get_invite_preview / join_server_with_invite (le code est le secret)
+create policy invites_select on public.server_invites for select to authenticated
+  using (public.is_server_staff(server_id));
 create policy invites_insert on public.server_invites for insert to authenticated
-  with check (creator_id = auth.uid() and public.is_server_staff(server_id));
-create policy invites_update on public.server_invites for update to authenticated
-  using (true) with check (true);
+  with check (creator_id = auth.uid() and public.is_server_staff(server_id) and uses = 0);
 create policy invites_delete on public.server_invites for delete to authenticated
   using (public.is_server_staff(server_id));
-
--- Seul le compteur d'utilisations est modifiable par les utilisateurs
-revoke update on public.server_invites from authenticated, anon;
-grant update (uses) on public.server_invites to authenticated;
 
 -- voice_presence
 create policy voice_select on public.voice_presence for select to authenticated
@@ -405,9 +421,37 @@ create policy voice_delete on public.voice_presence for delete to authenticated
 
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
-revoke update on public.server_invites from authenticated;
-grant update (uses) on public.server_invites to authenticated;
 revoke all on all tables in schema public from anon;
+
+-- Colonnes modifiables (le reste est immuable cote client)
+revoke update on public.server_invites from authenticated;
+revoke update on public.servers from authenticated;
+grant update (name, icon_url) on public.servers to authenticated;
+revoke update on public.messages from authenticated;
+grant update (content, edited) on public.messages to authenticated;
+revoke update on public.direct_messages from authenticated;
+grant update (read) on public.direct_messages to authenticated;
+revoke update on public.friends from authenticated;
+grant update (status) on public.friends to authenticated;
+revoke update on public.server_members from authenticated;
+grant update (role) on public.server_members to authenticated;
+revoke update on public.profiles from authenticated;
+grant update (username, discriminator, avatar_url, banner_url, bio, pronouns, status, custom_status)
+  on public.profiles to authenticated;
+revoke update on public.channels from authenticated;
+grant update (name, type, topic, position) on public.channels to authenticated;
+revoke update on public.voice_presence from authenticated;
+
+-- Fonctions : pas d'execution anonyme
+revoke execute on all functions in schema public from public, anon;
+grant execute on function
+  public.is_server_member(uuid), public.server_role(uuid), public.is_server_staff(uuid),
+  public.is_server_admin(uuid), public.channel_server(uuid), public.is_blocked_between(uuid, uuid),
+  public.has_friend_request(uuid, uuid), public.get_invite_preview(text),
+  public.join_server_with_invite(text)
+  to authenticated;
+-- apercu d'invitation pour visiteurs non connectes
+grant execute on function public.get_invite_preview(text) to anon;
 
 -- -------------------------------------------------------------- TEMPS REEL
 
@@ -424,11 +468,17 @@ alter table public.server_members replica identity full;
 insert into storage.buckets (id, name, public)
 values ('avatars', 'avatars', true)
 on conflict (id) do nothing;
+update storage.buckets set file_size_limit = 5242880,
+  allowed_mime_types = array['image/png','image/jpeg','image/webp','image/gif']
+  where id = 'avatars';
 
-create policy avatars_read on storage.objects for select using (bucket_id = 'avatars');
+-- bucket public : les URLs publiques fonctionnent sans policy ; on evite le listing
+create policy avatars_read on storage.objects for select to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
 create policy avatars_write on storage.objects for insert to authenticated
   with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
 create policy avatars_update on storage.objects for update to authenticated
-  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text)
+  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
 create policy avatars_delete on storage.objects for delete to authenticated
   using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);

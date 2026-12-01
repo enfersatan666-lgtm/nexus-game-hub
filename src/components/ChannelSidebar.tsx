@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   Hash, Volume2, Megaphone, ChevronDown, Plus, Settings, Search, Mic, MicOff, Headphones,
-  VolumeX, PhoneOff, Users, UserPlus, X, Lock,
+  VolumeX, PhoneOff, Users, UserPlus, X, Lock, FolderPlus,
 } from 'lucide-react';
 import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
@@ -20,8 +20,23 @@ import { usePermissionResolver } from '@/hooks/usePermissions';
 import { useRoles } from '@/hooks/useRoles';
 import { PERM } from '@/lib/permissionBits';
 import { isPrivateChannel } from '@/lib/permissionCompute';
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu';
+import {
+  ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSub, ContextMenuSubContent,
+  ContextMenuSubTrigger, ContextMenuTrigger,
+} from '@/components/ui/context-menu';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useVoiceControls } from '@/components/JitsiVoicePanel';
+import { useCategories } from '@/hooks/useCategories';
+import { useUnread } from '@/hooks/useUnread';
+import {
+  moveChannel, moveChannelByOffset, moveCategory, moveCategoryByOffset,
+  type CategoryRow, type ChannelWithCategory,
+} from '@/lib/channelOrder';
+import ChannelTree from '@/components/server/ChannelTree';
+import WelcomeDialog from '@/components/server/WelcomeDialog';
+import { CategoryNameDialog, DeleteCategoryDialog } from '@/components/server/CategoryDialogs';
+import { hasSeenWelcome, markWelcomeSeen } from '@/components/server/serverStorage';
+import SearchDialog, { type SearchChannel } from '@/components/search/SearchDialog';
 import type { ChannelRow } from '@/types/database';
 
 type ChannelType = ChannelRow['type'];
@@ -43,44 +58,20 @@ interface ChannelSidebarProps {
   onOpenServerSettings?: () => void;
 }
 
-const SectionHeader: React.FC<{
-  label: string;
-  open: boolean;
-  onToggle: () => void;
-  onAdd?: () => void;
-  addLabel: string;
-}> = ({ label, open, onToggle, onAdd, addLabel }) => (
-  <div className="flex items-center gap-1 px-1 py-1 group/section">
-    <button
-      onClick={onToggle}
-      aria-expanded={open}
-      className="flex items-center gap-1 flex-1 min-w-0 nexus-tag hover:!text-foreground transition-colors"
-    >
-      <ChevronDown className={`w-3 h-3 transition-transform duration-200 ${open ? '' : '-rotate-90'}`} />
-      <span className="truncate">{label}</span>
-    </button>
-    {onAdd && (
-      <button
-        type="button"
-        onClick={onAdd}
-        aria-label={addLabel}
-        title={addLabel}
-        className="w-5 h-5 rounded-md flex items-center justify-center text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors nexus-press"
-      >
-        <Plus className="w-3.5 h-3.5" />
-      </button>
-    )}
-  </div>
-);
+const NO_CATEGORY = 'none';
 
-/** Row wrapper: hover gear (MANAGE_CHANNELS only) + right-click menu opening the channel settings. */
+/** Row wrapper: hover gear + right-click menu (MANAGE_CHANNELS only): edit, keyboard-friendly move up/down, move to category. */
 const ChannelRowShell: React.FC<{
-  channel: ChannelRow;
+  channel: ChannelWithCategory;
   canManage: boolean;
+  categories: CategoryRow[];
   onOpenSettings: (id: string) => void;
+  onMoveBy: (id: string, delta: -1 | 1) => void;
+  onMoveToCategory: (id: string, categoryId: string | null) => void;
   children: React.ReactNode;
-}> = ({ channel, canManage, onOpenSettings, children }) => {
+}> = ({ channel, canManage, categories, onOpenSettings, onMoveBy, onMoveToCategory, children }) => {
   if (!canManage) return <>{children}</>;
+  const current = channel.category_id ?? null;
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -97,12 +88,44 @@ const ChannelRowShell: React.FC<{
           </button>
         </div>
       </ContextMenuTrigger>
-      <ContextMenuContent className="w-48 bg-nexus-darkest border-border/50">
+      <ContextMenuContent className="w-52 bg-nexus-darkest border-border/50">
         <ContextMenuItem onSelect={() => onOpenSettings(channel.id)}>Edit channel</ContextMenuItem>
+        <ContextMenuItem onSelect={() => onMoveBy(channel.id, -1)}>Move up</ContextMenuItem>
+        <ContextMenuItem onSelect={() => onMoveBy(channel.id, 1)}>Move down</ContextMenuItem>
+        {categories.length > 0 && (
+          <ContextMenuSub>
+            <ContextMenuSubTrigger>Move to category</ContextMenuSubTrigger>
+            <ContextMenuSubContent className="bg-nexus-darkest border-border/50">
+              {current !== null && <ContextMenuItem onSelect={() => onMoveToCategory(channel.id, null)}>No category</ContextMenuItem>}
+              {categories.filter(c => c.id !== current).map(c => (
+                <ContextMenuItem key={c.id} onSelect={() => onMoveToCategory(channel.id, c.id)}>{c.name}</ContextMenuItem>
+              ))}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        )}
       </ContextMenuContent>
     </ContextMenu>
   );
 };
+
+const UnreadIndicators: React.FC<{ unread: number; mentions: number }> = ({ unread, mentions }) => (
+  <>
+    {unread > 0 && mentions === 0 && (
+      <>
+        <span aria-hidden className="w-1.5 h-1.5 rounded-full bg-foreground flex-shrink-0" />
+        <span className="sr-only">Unread messages</span>
+      </>
+    )}
+    {mentions > 0 && (
+      <span
+        className="min-w-4 h-4 px-1 rounded-full bg-nexus-red flex items-center justify-center nexus-mono text-[10px] font-semibold text-white flex-shrink-0"
+        aria-label={`${mentions > 99 ? 'More than 99' : mentions} mentions`}
+      >
+        {mentions > 99 ? '99+' : mentions}
+      </span>
+    )}
+  </>
+);
 
 const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenServerSettings }) => {
   const { selectedServerId, selectedChannelId, setSelectedChannel, currentUserProfile, activeVoiceChannelId, setActiveVoiceChannel } = useApp();

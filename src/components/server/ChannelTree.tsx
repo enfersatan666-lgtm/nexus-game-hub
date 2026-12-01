@@ -147,6 +147,7 @@ const ChannelTree: React.FC<ChannelTreeProps> = ({
       )}
 
       {groups.map(({ category, channels: list }) => {
+        if (searching && list.length === 0) return null;
         const isCollapsed = !searching && collapsed.has(category.id);
         const visible = isCollapsed ? list.filter(c => keepVisible?.(c)) : list;
         const headHint = hint && hint.kind === 'category' && hint.id === category.id ? hint : null;

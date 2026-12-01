@@ -15,7 +15,7 @@ import { toast } from 'sonner';
 interface Props {
   open: boolean;
   onClose: () => void;
-  createServer: (name: string, iconUrl?: string) => Promise<any>;
+  createServer: (name: string, iconUrl?: string) => Promise<{ id: string; name: string } | null>;
 }
 
 const CreateServerModal: React.FC<Props> = ({ open, onClose, createServer }) => {

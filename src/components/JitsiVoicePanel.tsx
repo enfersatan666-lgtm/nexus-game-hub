@@ -10,6 +10,15 @@ const listeners = new Set<() => void>();
 const emit = () => listeners.forEach(l => l());
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 
+// Minimal typing of the Jitsi external API surface we use.
+interface JitsiApi {
+  executeCommand: (command: string, ...args: unknown[]) => void;
+  isAudioMuted: () => Promise<boolean>;
+  getParticipantsInfo: () => object[];
+  addListener: (event: string, listener: (...args: unknown[]) => void) => void;
+  removeListener: (event: string, listener: (...args: unknown[]) => void) => void;
+}
+
 export const voiceControlsStore = {
   getState: () => controls,
   toggleMute: () => {
@@ -52,7 +61,7 @@ export const JitsiVoicePanel: React.FC<JitsiVoicePanelProps> = ({
   username,
   onLeave,
 }) => {
-  const apiRef = useRef<any>(null);
+  const apiRef = useRef<JitsiApi | null>(null);
   const roomName = `nexus-${channelId}`;
   const { muted, deafened, toggleMute, toggleDeafen } = useVoiceControls();
 

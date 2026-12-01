@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useLayoutEffect, useState, useMemo, useCallback } from 'react';
 import { MessageCircle, Search, Send, Users, ChevronDown } from 'lucide-react';
-import { format, isToday, isYesterday, isSameDay, formatDistanceToNowStrict } from 'date-fns';
+import { format, isToday, isYesterday, isSameDay } from 'date-fns';
 import { useDirectMessages, useDMConversations, useDMProfile, type DMConversation, type DMMessage } from '@/hooks/useDirectMessages';
 import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
@@ -29,7 +29,7 @@ function shortAgo(ts: string) {
   const d = new Date(ts);
   if (isToday(d)) return format(d, 'h:mm a');
   if (isYesterday(d)) return 'Yesterday';
-  return formatDistanceToNowStrict(d, { addSuffix: false }).replace(/ (\w)\w*/, '$1') + ' ago';
+  return format(d, 'MM/dd/yy');
 }
 
 // ── Conversation list ─────────────────────────────────────────────────────────

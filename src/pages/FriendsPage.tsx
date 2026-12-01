@@ -3,7 +3,8 @@ import { UserPlus, Users, Clock, Shield, Wifi, Search, MessageCircle, MoreVertic
 import { toast } from 'sonner';
 import { useFriends, type FriendEntry } from '@/hooks/useFriends';
 import { useApp } from '@/contexts/AppContext';
-import UserAvatar, { statusLabel } from '@/components/UserAvatar';
+import UserAvatar from '@/components/UserAvatar';
+import { statusLabel } from '@/components/userAvatarMeta';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,

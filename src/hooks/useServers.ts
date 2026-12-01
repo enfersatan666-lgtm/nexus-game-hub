@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
+import { errorMessage } from '@/lib/errors';
 import type { ServerRow } from '@/types/database';
 
 export function useServers() {
@@ -21,11 +22,11 @@ export function useServers() {
       if (error) throw error;
 
       const serverList = (data ?? [])
-        .map((row: any) => row.servers)
+        .map((row) => (row as unknown as { servers: ServerRow | null }).servers)
         .filter(Boolean) as ServerRow[];
 
       setServers(serverList);
-    } catch (err: any) {
+    } catch {
       toast.error('Failed to load servers');
     } finally {
       setLoading(false);
@@ -41,14 +42,11 @@ export function useServers() {
     // Always get a fresh user to make sure we have the correct ID
     const { data: { user: freshUser }, error: authError } = await supabase.auth.getUser();
     if (authError || !freshUser) {
-      console.error('Auth error:', authError);
       toast.error('Authentication error. Please log in again.');
       return null;
     }
 
     const ownerId = freshUser.id;
-    console.log('[createServer] Authenticated user:', freshUser.email, '| ID:', ownerId);
-    console.log('[createServer] Inserting server:', { name, owner_id: ownerId });
 
     try {
       // 1. Create server
@@ -58,16 +56,13 @@ export function useServers() {
         .select()
         .single();
 
-      console.log('[createServer] Server insert result:', { server, serverError });
       if (serverError) throw serverError;
 
       // 2. Add owner to server_members
-      console.log('[createServer] Adding owner as member:', { server_id: server.id, user_id: ownerId });
       const { error: memberError } = await supabase
         .from('server_members')
         .insert({ server_id: server.id, user_id: ownerId, role: 'owner' });
 
-      console.log('[createServer] Member insert result:', { memberError });
       if (memberError) throw memberError;
 
       // 3. Create default channels
@@ -76,20 +71,16 @@ export function useServers() {
         { server_id: server.id, name: 'announcements', type: 'text', position: 1 },
         { server_id: server.id, name: 'General Voice', type: 'voice', position: 2 },
       ];
-      console.log('[createServer] Creating default channels:', defaultChannels);
       const { error: channelError } = await supabase
         .from('channels')
         .insert(defaultChannels);
 
-      console.log('[createServer] Channel insert result:', { channelError });
       if (channelError) throw channelError;
 
       setServers(prev => [...prev, server]);
-      console.log('[createServer] ✅ Server created successfully:', server);
       return server;
-    } catch (err: any) {
-      console.error('[createServer] ❌ Full error object:', err);
-      toast.error('Failed to create server: ' + (err.message ?? JSON.stringify(err)));
+    } catch (err: unknown) {
+      toast.error('Failed to create server: ' + errorMessage(err));
       return null;
     }
   }, [user]);
@@ -105,7 +96,7 @@ export function useServers() {
       const { error } = await supabase.from('servers').delete().eq('id', serverId);
       if (error) throw error;
       setServers(prev => prev.filter(s => s.id !== serverId));
-    } catch (err: any) {
+    } catch {
       toast.error('Failed to delete server');
     }
   }, [user, servers]);

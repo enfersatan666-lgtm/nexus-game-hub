@@ -2,11 +2,12 @@ import { useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
 import { useApp } from '@/contexts/AppContext';
+import type { ServerRow } from '@/types/database';
 
 export function useInitialSetup(
-  servers: any[],
+  servers: ServerRow[],
   serversLoading: boolean,
-  createServer: (name: string) => Promise<any>
+  createServer: (name: string) => Promise<ServerRow | null>
 ) {
   const { user } = useAuth();
   const { selectedServerId, setSelectedServer, selectedChannelId, setSelectedChannel } = useApp();

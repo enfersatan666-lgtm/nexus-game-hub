@@ -54,7 +54,7 @@ export function useFriends() {
 
       if (error) throw error;
       setFriends((data ?? []) as FriendEntry[]);
-    } catch (err: any) {
+    } catch {
       toast.error('Failed to load friends');
     } finally {
       setLoading(false);
@@ -112,7 +112,7 @@ export function useFriends() {
     const username = parts[0];
     const discriminator = parts[1];
 
-    let query = supabase.from('profiles').select('id').ilike('username', username);
+    let query = supabase.from('profiles').select('id').ilike('username', username.replace(/[\\%_]/g, '\\$&'));
     if (discriminator) query = query.eq('discriminator', discriminator);
 
     const { data: users, error } = await query.limit(1).maybeSingle();
@@ -146,13 +146,14 @@ export function useFriends() {
     if (!currentUserId) return;
     try {
       // Update the incoming request to accepted
-      await supabase.from('friends').update({ status: 'accepted' }).eq('id', requestId);
-      // Create reciprocal entry
-      await supabase.from('friends').upsert({
-        user_id: currentUserId,
-        friend_id: requestUserId,
-        status: 'accepted',
-      });
+      const { error: updErr } = await supabase.from('friends').update({ status: 'accepted' }).eq('id', requestId);
+      if (updErr) throw updErr;
+      // Create reciprocal entry (onConflict : sinon l'upsert viserait la cle primaire et echouerait sur unique)
+      const { error: recipErr } = await supabase.from('friends').upsert(
+        { user_id: currentUserId, friend_id: requestUserId, status: 'accepted' },
+        { onConflict: 'user_id,friend_id' },
+      );
+      if (recipErr) throw recipErr;
       toast.success('Friend request accepted!');
       refetchAll();
     } catch {
@@ -190,11 +191,11 @@ export function useFriends() {
   const blockUser = useCallback(async (userId: string) => {
     if (!currentUserId) return;
     try {
-      await supabase.from('friends').upsert({
-        user_id: currentUserId,
-        friend_id: userId,
-        status: 'blocked',
-      });
+      const { error } = await supabase.from('friends').upsert(
+        { user_id: currentUserId, friend_id: userId, status: 'blocked' },
+        { onConflict: 'user_id,friend_id' },
+      );
+      if (error) throw error;
       toast.success('User blocked.');
       refetchAll();
     } catch {

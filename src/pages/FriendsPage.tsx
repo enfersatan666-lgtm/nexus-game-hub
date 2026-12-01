@@ -140,10 +140,10 @@ const FriendsPage: React.FC = () => {
                     <div key={req.id} className="flex items-center gap-3 p-3 rounded-lg bg-nexus-darker hover:bg-nexus-light/10 transition-colors">
                       <div className="relative">
                         <Avatar profile={req.requester as Profile} />
-                        <div className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-nexus-darker ${statusColors[(req.requester as any)?.status ?? 'offline']}`} />
+                        <div className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-nexus-darker ${statusColors[req.requester?.status ?? 'offline']}`} />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-foreground">{(req.requester as any)?.username}</p>
+                        <p className="text-sm font-medium text-foreground">{req.requester?.username}</p>
                         <p className="text-xs text-muted-foreground">Incoming Friend Request</p>
                       </div>
                       <div className="flex gap-1.5">
@@ -177,7 +177,7 @@ const FriendsPage: React.FC = () => {
                     <div key={req.id} className="flex items-center gap-3 p-3 rounded-lg bg-nexus-darker hover:bg-nexus-light/10 transition-colors">
                       <Avatar profile={req.recipient as Profile} />
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-foreground">{(req.recipient as any)?.username}</p>
+                        <p className="text-sm font-medium text-foreground">{req.recipient?.username}</p>
                         <p className="text-xs text-muted-foreground">Outgoing Friend Request</p>
                       </div>
                       <button

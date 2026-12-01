@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
+import { errorMessage } from '@/lib/errors';
 import { toast } from 'sonner';
 import type { ChannelRow } from '@/types/database';
 
@@ -19,7 +20,7 @@ export function useChannels(serverId: string | null) {
 
       if (error) throw error;
       setChannels(data ?? []);
-    } catch (err: any) {
+    } catch {
       toast.error('Failed to load channels');
     } finally {
       setLoading(false);
@@ -39,8 +40,8 @@ export function useChannels(serverId: string | null) {
       if (error) throw error;
       setChannels(prev => [...prev, data]);
       return data;
-    } catch (err: any) {
-      toast.error('Failed to create channel: ' + err.message);
+    } catch (err: unknown) {
+      toast.error('Failed to create channel: ' + errorMessage(err));
       return null;
     }
   }, [serverId, channels]);
@@ -50,7 +51,7 @@ export function useChannels(serverId: string | null) {
       const { error } = await supabase.from('channels').delete().eq('id', channelId);
       if (error) throw error;
       setChannels(prev => prev.filter(c => c.id !== channelId));
-    } catch (err: any) {
+    } catch {
       toast.error('Failed to delete channel');
     }
   }, []);

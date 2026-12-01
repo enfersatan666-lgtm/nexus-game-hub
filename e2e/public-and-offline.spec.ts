@@ -22,7 +22,7 @@ appTest.describe('offline mode', () => {
     await appExpect(banner).toHaveCount(0, { timeout: 15_000 });
   });
 
-  appTest('a message typed offline is queued, survives a reload and is sent once when back online', async ({ page, backend, context }) => {
+  appTest('a message typed offline is queued and sent exactly once when back online', async ({ page, backend, context }) => {
     await backend.openApp();
     await appExpect(page.locator('#message-m4')).toBeVisible();
 

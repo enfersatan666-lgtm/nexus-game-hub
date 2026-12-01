@@ -13,6 +13,8 @@ test.describe('chat', () => {
     await expect(page.getByRole('log')).toHaveCount(1);
     await expect(page.getByRole('log')).toHaveAttribute('aria-label', 'Messages in #announcements');
 
+    // React only logs key warnings in development builds; in this production build the duplicated list itself
+    // (role=log count above) is what exposes the bug. The check below guards dev-mode runs of the suite.
     const keyWarnings = consoleErrors.filter(e => /same key|unique "key"|Encountered two children/i.test(e));
     expect(keyWarnings).toEqual([]);
     expect(consoleErrors.filter(e => e.startsWith('pageerror'))).toEqual([]);

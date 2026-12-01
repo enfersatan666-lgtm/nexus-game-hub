@@ -84,6 +84,21 @@ export class MockBackend {
     return this.page.locator('aside').getByText(name, { exact: true }).first();
   }
 
+  /** Newest first, honouring the few PostgREST filters the app uses on `messages`. */
+  private filterMessages(channelId: string, params: URLSearchParams): MockMessage[] {
+    let rows = (this.messages[channelId] ?? []).slice();
+    const eq = (key: string) => (params.get(key)?.startsWith('eq.') ? params.get(key)!.slice(3) : null);
+    const content = eq('content');
+    const userId = eq('user_id');
+    const gte = params.get('created_at')?.startsWith('gte.') ? params.get('created_at')!.slice(4) : null;
+    if (content !== null) rows = rows.filter(m => m.content === content);
+    if (userId !== null) rows = rows.filter(m => m.user_id === userId);
+    if (gte !== null) rows = rows.filter(m => m.created_at >= gte);
+    rows.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+    const limit = Number(params.get('limit'));
+    return limit > 0 ? rows.slice(0, limit) : rows;
+  }
+
   private async handle(route: Route) {
     const req = route.request();
     const url = new URL(req.url());
@@ -113,9 +128,10 @@ export class MockBackend {
           return route.fulfill({ status: 500, headers: cors, body: JSON.stringify({ message: 'boom', code: 'XX000' }) });
         }
         // Thread summary / reply lookups ask for other columns: nothing to return.
-        body = select.includes('profiles:user_id') && channelId ? this.messages[channelId]?.slice().reverse() ?? [] : [];
+        body = select.includes('profiles:user_id') && channelId ? this.filterMessages(channelId, url.searchParams) : [];
       } else if (table === 'profiles') {
-        body = PROFILES;
+        const id = url.searchParams.get('id');
+        body = id?.startsWith('eq.') ? PROFILES.filter(p => p.id === id.slice(3)) : PROFILES;
       } else if (table === 'server_members' && select.includes('servers')) {
         body = [{ servers: SERVER }];
       } else if (table === 'server_members') {
@@ -142,16 +158,16 @@ export class MockBackend {
 }
 
 export const test = base.extend<{ backend: MockBackend; consoleErrors: string[] }>({
-  consoleErrors: async ({ page }, use) => {
+  consoleErrors: async ({ page }, provide) => {
     const errors: string[] = [];
     page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-    await use(errors);
+    await provide(errors);
   },
-  backend: async ({ page, consoleErrors: _consoleErrors }, use) => {
+  backend: async ({ page, consoleErrors: _consoleErrors }, provide) => {
     const backend = new MockBackend(page);
     await backend.install();
-    await use(backend);
+    await provide(backend);
   },
 });
 

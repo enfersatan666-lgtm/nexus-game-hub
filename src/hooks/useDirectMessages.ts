@@ -3,6 +3,8 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
 import type { Profile } from '@/types/database';
+import { useGroupConversations } from '@/hooks/useGroupDMs';
+import { useCallBridge } from '@/components/dm/useCallBridge';
 
 export interface DMMessage {
   id: string;
@@ -222,8 +224,8 @@ export function useDMConversations() {
           .from('direct_messages')
           .select(`
             sender_id, receiver_id, content, created_at,
-            sender:sender_id (id, username, discriminator, avatar_url, status, custom_status),
-            receiver:receiver_id (id, username, discriminator, avatar_url, status, custom_status)
+            sender:sender_id (*),
+            receiver:receiver_id (*)
           `)
           .or(`sender_id.eq.${currentUserId},receiver_id.eq.${currentUserId}`)
           .order('created_at', { ascending: false })
@@ -279,7 +281,12 @@ export function useDMConversations() {
     return () => { supabase.removeChannel(sub); };
   }, [currentUserId, fetchConversations, instanceId]);
 
-  const totalUnread = Object.values(unreadCounts).reduce((s, v) => s + v, 0);
+  // Group conversations share one app-wide store; their unread count joins the sidebar badge.
+  const { totalUnread: groupUnread } = useGroupConversations();
+  // Private-call plumbing (incoming ring listener) rides on this hook because the server sidebar always mounts it.
+  useCallBridge();
+
+  const totalUnread = Object.values(unreadCounts).reduce((s, v) => s + v, 0) + groupUnread;
 
   return { conversations, totalUnread, loading, refetch: fetchConversations };
 }

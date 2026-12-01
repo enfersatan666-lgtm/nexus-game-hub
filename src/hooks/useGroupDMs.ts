@@ -155,7 +155,7 @@ function release() {
   if (refs === 0) stop();
 }
 
-export const refetchGroups = () => { if (activeUser) void fetchGroups(activeUser); };
+export const refetchGroups = (): Promise<void> => (activeUser ? fetchGroups(activeUser) : Promise.resolve());
 
 /** Marks a group as read (up to now) and updates the badge immediately. */
 export function markGroupSeen(groupId: string) {
@@ -197,7 +197,7 @@ export async function createGroup(memberIds: string[], name: string): Promise<st
     toast.error(error?.message ? `Could not create the group. ${error.message}` : 'Could not create the group.');
     return null;
   }
-  refetchGroups();
+  await refetchGroups();
   return data as string;
 }
 
@@ -205,21 +205,21 @@ export async function renameGroup(groupId: string, name: string): Promise<boolea
   const clean = name.trim().slice(0, GROUP_NAME_MAX) || null;
   const { error } = await supabase.from('dm_groups').update({ name: clean }).eq('id', groupId);
   if (error) { toast.error('Could not rename the group. Only the owner can do that.'); return false; }
-  refetchGroups();
+  await refetchGroups();
   return true;
 }
 
 export async function addGroupMember(groupId: string, userId: string): Promise<boolean> {
   const { error } = await supabase.rpc('add_dm_group_member', { gid: groupId, uid: userId });
   if (error) { toast.error(error.message ? `Could not add this person. ${error.message}` : 'Could not add this person.'); return false; }
-  refetchGroups();
+  await refetchGroups();
   return true;
 }
 
 export async function leaveGroup(groupId: string, selfId: string): Promise<boolean> {
   const { error } = await supabase.from('dm_group_members').delete().eq('group_id', groupId).eq('user_id', selfId);
   if (error) { toast.error('Could not leave the group.'); return false; }
-  refetchGroups();
+  await refetchGroups();
   return true;
 }
 

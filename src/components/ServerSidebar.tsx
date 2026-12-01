@@ -6,6 +6,7 @@ import { useInitialSetup } from '@/hooks/useInitialSetup';
 import { useAuth } from '@/contexts/AuthContext';
 import { useDMConversations } from '@/hooks/useDirectMessages';
 import { useFriends } from '@/hooks/useFriends';
+import { useUnread } from '@/hooks/useUnread';
 import NexusLogo from './NexusLogo';
 import CreateServerModal from './CreateServerModal';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -36,14 +37,15 @@ const Pill: React.FC<{ active: boolean }> = ({ active }) => (
 
 const Badge: React.FC<{ count: number }> = ({ count }) => (
   <span className="absolute -bottom-0.5 -right-0.5 min-w-4 h-4 px-1 bg-nexus-red rounded-full flex items-center justify-center nexus-mono text-[9px] font-semibold text-white border-2 border-nexus-darkest animate-nexus-pop">
-    {count > 9 ? '9+' : count}
+    {count > 99 ? '99+' : count > 9 ? '9+' : count}
   </span>
 );
 
 const ServerSidebar: React.FC<ServerSidebarProps> = ({ onOpenSettings, onToggleChannels, channelsOpen }) => {
   const { selectedServerId, setSelectedServer, appView, setAppView, currentUserProfile } = useApp();
   const { user } = useAuth();
-  const { servers, loading, createServer } = useServers();
+  const { servers, loading, createServer, refetch: refetchServers } = useServers();
+  const { totalMentions } = useUnread(appView === 'channels' ? selectedServerId : null);
   const { totalUnread: dmUnread } = useDMConversations();
   const { pendingRequests } = useFriends();
   const [showCreate, setShowCreate] = useState(false);
@@ -128,6 +130,7 @@ const ServerSidebar: React.FC<ServerSidebarProps> = ({ onOpenSettings, onToggleC
                         {getInitials(server.name)}
                       </div>
                     )}
+                    {isActive && totalMentions > 0 && <Badge count={totalMentions} />}
                   </button>
                 </TooltipTrigger>
                 <TooltipContent side="right">{server.name}</TooltipContent>
@@ -190,6 +193,7 @@ const ServerSidebar: React.FC<ServerSidebarProps> = ({ onOpenSettings, onToggleC
         open={showCreate}
         onClose={() => setShowCreate(false)}
         createServer={createServer}
+        refetchServers={refetchServers}
       />
     </nav>
   );

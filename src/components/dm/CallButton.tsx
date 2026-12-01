@@ -37,7 +37,7 @@ export const CallButton: React.FC<{ target: CallTarget }> = ({ target }) => {
       disabled={inCall || starting || target.targets.length === 0}
       aria-label={inCall ? 'In call' : 'Start voice call'}
       title={inCall ? 'You are in this call' : 'Start voice call'}
-      className={`ml-auto inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border text-xs font-medium transition-colors nexus-press focus:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed ${
+      className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border text-xs font-medium transition-colors nexus-press focus:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed ${
         inCall ? 'border-primary/50 text-primary bg-primary/10' : 'border-border text-muted-foreground hover:text-primary hover:border-primary/50 disabled:opacity-40'
       }`}
     >

@@ -102,6 +102,8 @@ export function applyMentionCompletion(
 
 export interface MentionCandidate {
   key: string;
+  /** User / role id (undefined for @everyone). */
+  id?: string;
   kind: 'user' | 'role' | 'everyone';
   /** Name without the leading @ */
   name: string;

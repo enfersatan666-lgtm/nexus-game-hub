@@ -109,8 +109,8 @@ export default {
           to: { opacity: "1", transform: "translateY(0)" },
         },
         "nexus-panel-in": {
-          from: { opacity: "0", transform: "translateY(10px) scale(0.985)" },
-          to: { opacity: "1", transform: "translateY(0) scale(1)" },
+          from: { opacity: "0" },
+          to: { opacity: "1" },
         },
         "nexus-pop": {
           "0%": { transform: "scale(0.85)", opacity: "0" },
@@ -139,7 +139,7 @@ export default {
         },
       },
       animation: {
-        "nexus-panel-in": "nexus-panel-in 0.45s cubic-bezier(0.22,1,0.36,1) both",
+        "nexus-panel-in": "nexus-panel-in 0.35s cubic-bezier(0.22,1,0.36,1) backwards",
         "nexus-pop": "nexus-pop 0.3s cubic-bezier(0.22,1,0.36,1)",
         "nexus-fade-in": "nexus-fade-in 0.25s ease-out",
         "nexus-glow-pulse": "nexus-glow-pulse 2.4s ease-in-out infinite",

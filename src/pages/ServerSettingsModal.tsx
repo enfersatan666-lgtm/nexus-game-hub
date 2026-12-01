@@ -152,7 +152,7 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
   };
 
   const handleCreateInvite = async () => {
-    const code = Math.random().toString(36).substring(2, 10);
+    const code = Array.from(crypto.getRandomValues(new Uint8Array(10)), (n) => 'abcdefghijkmnpqrstuvwxyz23456789'[n % 32]).join('');
     const expiresMs = parseInt(inviteExpiry);
     const expiresAt = expiresMs === 0 ? null : new Date(Date.now() + expiresMs).toISOString();
     const maxUses = parseInt(inviteMaxUses);

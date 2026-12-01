@@ -134,3 +134,37 @@ export interface ServerEmoji {
   created_by: string | null;
   created_at: string;
 }
+
+// ---------------------------------------------------------------- 0004 / 0005 (docs/schema-0004.md)
+export interface ChannelCategory { id: string; server_id: string; name: string; position: number; created_at: string }
+export interface MessageAttachment {
+  id: string; message_id: string; channel_id: string; user_id: string; url: string; file_name: string;
+  mime: string; size_bytes: number; width: number | null; height: number | null; created_at: string;
+}
+export interface ChannelRead { user_id: string; channel_id: string; last_read_at: string }
+export interface AuditLogEntry {
+  id: string; server_id: string; actor_id: string | null; action: string; target_type: string | null;
+  target_id: string | null; details: Record<string, unknown>; created_at: string;
+}
+export interface ServerBan { server_id: string; user_id: string; banned_by: string; reason: string | null; created_at: string }
+export interface ServerTimeout { server_id: string; user_id: string; until: string; set_by: string; reason: string | null; created_at: string }
+export interface MessageReport {
+  id: string; message_id: string; channel_id: string; server_id: string; reporter_id: string; reason: string;
+  status: 'open' | 'resolved' | 'dismissed'; handled_by: string | null; created_at: string;
+}
+export interface NotificationSetting {
+  user_id: string; scope_type: 'server' | 'channel'; scope_id: string; level: 'all' | 'mentions' | 'none'; muted_until: string | null;
+}
+export interface DmGroup { id: string; name: string | null; owner_id: string; created_at: string }
+export interface DmGroupMember { group_id: string; user_id: string; joined_at: string }
+export interface GroupMessage { id: string; group_id: string; sender_id: string; content: string; created_at: string }
+export interface LinkPreview { url_hash: string; url: string; title: string | null; description: string | null; image_url: string | null; site_name: string | null; fetched_at: string }
+export interface Subscription {
+  user_id: string; stripe_customer_id: string | null; stripe_subscription_id: string | null; tier: 'plus' | 'pro';
+  status: string; current_period_end: string; cancel_at_period_end: boolean; updated_at: string;
+}
+export interface ProfileLink { label: string; url: string }
+export interface UnreadCount { channel_id: string; unread: number; mentions: number }
+export interface SearchHit {
+  id: string; channel_id: string; user_id: string; content: string; created_at: string; username: string; avatar_url: string | null;
+}

@@ -27,7 +27,7 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
 
   e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # pinned: Playwright does not support ubuntu-latest (26.04) yet
     needs: check
     steps:
       - uses: actions/checkout@v4

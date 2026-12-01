@@ -7,13 +7,10 @@ import { toast } from 'sonner';
 import { Users, ArrowRight, AlertCircle } from 'lucide-react';
 
 interface InviteData {
-  id: string;
-  code: string;
   server_id: string;
-  expires_at: string | null;
-  max_uses: number | null;
-  uses: number;
-  server?: { id: string; name: string; icon_url: string | null };
+  name: string;
+  icon_url: string | null;
+  member_count: number;
 }
 
 const InvitePage: React.FC = () => {
@@ -30,75 +27,27 @@ const InvitePage: React.FC = () => {
     if (!code) return;
     (async () => {
       setLoading(true);
-      const { data, error: err } = await supabase
-        .from('server_invites')
-        .select('*, server:server_id(id, name, icon_url)')
-        .eq('code', code)
-        .maybeSingle();
-
-      if (err || !data) {
-        setError('Invite not found or is invalid.');
+      const { data, error: err } = await supabase.rpc('get_invite_preview', { p_code: code });
+      const row = (data as InviteData[] | null)?.[0];
+      if (err || !row) {
+        setError('Invite not found, expired, or has reached its maximum number of uses.');
         setLoading(false);
         return;
       }
-
-      const inv = data as any as InviteData;
-
-      if (inv.expires_at && new Date(inv.expires_at) < new Date()) {
-        setError('This invite has expired.');
-        setLoading(false);
-        return;
-      }
-      if (inv.max_uses && inv.uses >= inv.max_uses) {
-        setError('This invite has reached its maximum number of uses.');
-        setLoading(false);
-        return;
-      }
-
-      setInvite(inv);
-
-      // Get member count
-      const { count } = await supabase
-        .from('server_members')
-        .select('*', { count: 'exact', head: true })
-        .eq('server_id', inv.server_id);
-      setMemberCount(count ?? 0);
-
+      setInvite(row);
+      setMemberCount(Number(row.member_count));
       setLoading(false);
     })();
   }, [code]);
 
   const handleJoin = async () => {
-    if (!invite || !user) return;
+    if (!invite || !user || !code) return;
     setJoining(true);
     try {
-      // Check if already a member
-      const { data: existing } = await supabase
-        .from('server_members')
-        .select('id')
-        .eq('server_id', invite.server_id)
-        .eq('user_id', user.id)
-        .maybeSingle();
-
-      if (existing) {
-        toast.info("You're already a member of this server!");
-        navigate('/channels');
-        return;
-      }
-
-      // Join
-      const { error: joinErr } = await supabase
-        .from('server_members')
-        .insert({ server_id: invite.server_id, user_id: user.id, role: 'member' });
+      // Verification, insertion du membre et compteur d'utilisations : atomiques cote serveur
+      const { error: joinErr } = await supabase.rpc('join_server_with_invite', { p_code: code });
       if (joinErr) throw joinErr;
-
-      // Increment uses
-      await supabase
-        .from('server_invites')
-        .update({ uses: invite.uses + 1 })
-        .eq('id', invite.id);
-
-      toast.success(`Joined ${invite.server?.name}!`);
+      toast.success(`Joined ${invite.name}!`);
       navigate('/channels');
     } catch {
       toast.error('Failed to join server');
@@ -134,14 +83,14 @@ const InvitePage: React.FC = () => {
       <div className="h-screen w-screen flex items-center justify-center bg-nexus-darkest">
         <div className="text-center space-y-4 max-w-sm">
           <div className="w-20 h-20 rounded-full mx-auto flex items-center justify-center text-2xl font-bold text-primary-foreground" style={{ background: getAvatarColor(invite?.server_id ?? '') }}>
-            {invite?.server?.icon_url ? (
-              <img src={invite.server.icon_url} alt="" className="w-full h-full rounded-full object-cover" />
+            {invite?.icon_url ? (
+              <img src={invite.icon_url} alt="" className="w-full h-full rounded-full object-cover" />
             ) : (
-              getInitials(invite?.server?.name ?? '?')
+              getInitials(invite?.name ?? '?')
             )}
           </div>
           <p className="text-sm text-muted-foreground">You've been invited to join</p>
-          <h1 className="text-2xl font-bold text-foreground">{invite?.server?.name}</h1>
+          <h1 className="text-2xl font-bold text-foreground">{invite?.name}</h1>
           <p className="text-sm text-muted-foreground">Please log in or register to accept this invite.</p>
           <div className="flex gap-3 justify-center">
             <button onClick={() => navigate('/login')} className="px-4 py-2 bg-primary text-primary-foreground rounded-md text-sm hover:bg-primary/90 transition-colors">
@@ -160,15 +109,15 @@ const InvitePage: React.FC = () => {
     <div className="h-screen w-screen flex items-center justify-center bg-nexus-darkest">
       <div className="text-center space-y-5 max-w-sm">
         <div className="w-20 h-20 rounded-full mx-auto flex items-center justify-center text-2xl font-bold text-primary-foreground" style={{ background: getAvatarColor(invite?.server_id ?? '') }}>
-          {invite?.server?.icon_url ? (
-            <img src={invite.server.icon_url} alt="" className="w-full h-full rounded-full object-cover" />
+          {invite?.icon_url ? (
+            <img src={invite.icon_url} alt="" className="w-full h-full rounded-full object-cover" />
           ) : (
-            getInitials(invite?.server?.name ?? '?')
+            getInitials(invite?.name ?? '?')
           )}
         </div>
         <div>
           <p className="text-sm text-muted-foreground mb-1">You've been invited to join</p>
-          <h1 className="text-2xl font-bold text-foreground">{invite?.server?.name}</h1>
+          <h1 className="text-2xl font-bold text-foreground">{invite?.name}</h1>
         </div>
         <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
           <Users className="w-4 h-4" />

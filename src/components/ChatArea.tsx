@@ -5,6 +5,7 @@ import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useMessages } from '@/hooks/useMessages';
 import { useChannels } from '@/hooks/useChannels';
+import { useMembers, isStaff } from '@/hooks/useMembers';
 import { JitsiVoicePanel } from '@/components/JitsiVoicePanel';
 import { leaveVoiceChannel } from '@/hooks/useVoicePresence';
 import { getInitials, getAvatarColor } from '@/data/mockData';
@@ -26,12 +27,14 @@ const MessageBubble = React.memo(({
   onEdit,
   onDelete,
   currentUserId,
+  canModerate,
 }: {
   msg: MessageWithProfile;
   compact: boolean;
   onEdit: (id: string, content: string) => void;
   onDelete: (id: string) => void;
   currentUserId: string;
+  canModerate: boolean;
 }) => {
   const [hovered, setHovered] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -129,11 +132,11 @@ const MessageBubble = React.memo(({
               <Edit2 className="w-3.5 h-3.5" />
             </button>
           )}
-          {isOwn && (
+          {(isOwn || canModerate) && (
             <button
               onClick={() => onDelete(msg.id)}
               className="p-1.5 hover:bg-nexus-light rounded text-muted-foreground hover:text-destructive transition-colors"
-              title="Delete"
+              title={isOwn ? "Supprimer" : "Supprimer (modération)"}
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
@@ -157,6 +160,9 @@ const MessageList: React.FC<{
   deleteMessage: (id: string) => void;
 }> = ({ channelName, channelTopic, messages, loading, editMessage, deleteMessage }) => {
   const { user } = useAuth();
+  const { selectedServerId } = useApp();
+  const { myRole } = useMembers(selectedServerId);
+  const canModerate = isStaff(myRole);
   const currentUserId = user?.id ?? '';
 
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -239,6 +245,7 @@ const MessageList: React.FC<{
             msg={msg}
             compact={compact}
             currentUserId={currentUserId}
+            canModerate={canModerate}
             onEdit={editMessage}
             onDelete={deleteMessage}
           />

@@ -160,6 +160,16 @@ export function useDirectMessages(otherUserId: string | null) {
   return { messages, loading, sending, sendDM };
 }
 
+interface DMListRow {
+  sender_id: string;
+  receiver_id: string;
+  content: string;
+  created_at: string;
+  read: boolean;
+  sender: Profile | null;
+  receiver: Profile | null;
+}
+
 export function useDMConversations() {
   const { user } = useAuth();
   const currentUserId = user?.id ?? '';
@@ -187,7 +197,7 @@ export function useDMConversations() {
       const convMap = new Map<string, DMConversation>();
       const unread: Record<string, number> = {};
 
-      for (const msg of data as any[]) {
+      for (const msg of data as unknown as DMListRow[]) {
         const isMe = msg.sender_id === currentUserId;
         const otherUser: Profile = isMe ? msg.receiver : msg.sender;
         if (!otherUser) continue;

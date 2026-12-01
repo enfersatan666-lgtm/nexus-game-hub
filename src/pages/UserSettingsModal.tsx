@@ -3,6 +3,7 @@ import { X, User, Shield, Eye, Palette, Bell, Mic, LogOut, Camera, Save } from '
 import { useAuth } from '@/contexts/AuthContext';
 import { useApp } from '@/contexts/AppContext';
 import { supabase } from '@/lib/supabase';
+import { errorMessage } from '@/lib/errors';
 import { getInitials, getAvatarColor } from '@/data/mockData';
 import { toast } from 'sonner';
 
@@ -81,8 +82,8 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
 
       if (error) throw error;
       toast.success('Profile updated!');
-    } catch (err: any) {
-      toast.error('Failed to save: ' + err.message);
+    } catch (err: unknown) {
+      toast.error('Failed to save: ' + errorMessage(err));
     } finally {
       setSaving(false);
     }

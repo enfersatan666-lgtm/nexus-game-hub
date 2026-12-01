@@ -3,7 +3,7 @@ import { test, expect, USER_EMAIL } from './fixtures/mockBackend';
 test.describe('user settings', () => {
   test('opens every tab, masks the email by default and Reveal shows it', async ({ page, backend }) => {
     await backend.openApp();
-    await page.getByRole('button', { name: 'User settings' }).click();
+    await page.getByTitle('User settings').click();
     const dialog = page.getByRole('dialog', { name: 'User settings' });
     await expect(dialog).toBeVisible();
 
@@ -28,7 +28,7 @@ test.describe('user settings', () => {
     const html = page.locator('html');
     await expect(html).not.toHaveClass(/nexus-lite/);
 
-    await page.getByRole('button', { name: 'User settings' }).click();
+    await page.getByTitle('User settings').click();
     const dialog = page.getByRole('dialog', { name: 'User settings' });
     await dialog.getByRole('tab', { name: /^Status/ }).click();
     const toggle = dialog.getByRole('switch', { name: 'Reduce visual effects' });
@@ -42,7 +42,7 @@ test.describe('user settings', () => {
     await expect(html).toHaveClass(/nexus-lite/);
 
     // And back off
-    await page.getByRole('button', { name: 'User settings' }).click();
+    await page.getByTitle('User settings').click();
     const dialog2 = page.getByRole('dialog', { name: 'User settings' });
     await dialog2.getByRole('tab', { name: /^Status/ }).click();
     await dialog2.getByRole('switch', { name: 'Reduce visual effects' }).click();
@@ -54,7 +54,7 @@ test.describe('user settings', () => {
   test('copy diagnostic report puts a scrubbed report on the clipboard', async ({ page, backend, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await backend.openApp();
-    await page.getByRole('button', { name: 'User settings' }).click();
+    await page.getByTitle('User settings').click();
     const dialog = page.getByRole('dialog', { name: 'User settings' });
     await dialog.getByRole('tab', { name: /^Account/ }).click();
     await dialog.getByRole('button', { name: 'Copy diagnostic report' }).click();

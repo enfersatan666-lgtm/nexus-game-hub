@@ -5,6 +5,7 @@ import { useReactions } from '@/hooks/useReactions';
 import { useTyping } from '@/hooks/useTyping';
 import MessageItem, { type MessageExtras } from '@/components/MessageItem';
 import { MessageComposer, type ComposerReplyTarget } from '@/components/threads/MessageComposer';
+import type { NewAttachment } from '@/lib/attachments';
 import {
   groupMessages, replyCountLabel, replyExcerpt, resolveReplyPreview, trimMessageContent,
 } from '@/lib/messageGrouping';
@@ -119,10 +120,10 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
     setFocusSignal(n => n + 1);
   }, []);
 
-  const handleSend = useCallback((content: string, opts: { replyTo: string | null }) => {
+  const handleSend = useCallback((content: string, opts: { replyTo: string | null; attachments?: NewAttachment[] }) => {
     setReplyTarget(null);
     atBottomRef.current = true;
-    return sendMessage(content, { replyTo: opts.replyTo, canMentionEveryone });
+    return sendMessage(content, { replyTo: opts.replyTo, canMentionEveryone, attachments: opts.attachments });
   }, [sendMessage, canMentionEveryone]);
 
   const meCtx = extras.mentions?.currentUserId ?? currentUserId;
@@ -255,6 +256,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
         onTyping={notifyTyping}
         focusSignal={focusSignal}
         showHint={false}
+        allowAttachments
       />
 
       <AlertDialog open={!!deleteTarget} onOpenChange={open => { if (!open) setDeleteTarget(null); }}>

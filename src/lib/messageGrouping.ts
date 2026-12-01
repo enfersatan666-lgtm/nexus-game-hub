@@ -1,4 +1,5 @@
 import { format, isSameDay } from 'date-fns';
+import { isPlaceholderContent } from '@/lib/attachments';
 
 /** Max gap between two messages of the same author for them to be visually grouped. */
 export const GROUP_WINDOW_MS = 5 * 60 * 1000;
@@ -30,10 +31,12 @@ export function dayLabel(date: Date, now: Date = new Date()): string {
  * blank lines and trailing whitespace, while preserving inner newlines and indentation.
  */
 export function trimMessageContent(content: string): string {
-  return content
+  const trimmed = content
     .replace(/\r\n?/g, '\n')
     .replace(/^(?:[ \t]*\n)+/, '')
     .replace(/\s+$/, '');
+  // Attachment-only messages store a zero-width placeholder (messages.content cannot be empty): show nothing
+  return isPlaceholderContent(trimmed) ? '' : trimmed;
 }
 
 /**

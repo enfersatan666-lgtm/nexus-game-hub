@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CornerUpRight, SendHorizontal, Smile, X } from 'lucide-react';
+import { CornerUpRight, Loader2, SendHorizontal, Smile, X } from 'lucide-react';
 import { MAX_MESSAGE_LENGTH } from '@/hooks/useMessages';
 import {
   applyShortcodeCompletion, findShortcodeQuery, searchCustomEmojis, searchEmojis, type CustomEmoji,
@@ -13,6 +13,11 @@ import { EMOJIS } from '@/components/emoji/emojiData';
 import { EmojiPickerPopover, selectionToText } from '@/components/emoji/EmojiPicker';
 import { EmojiAutocomplete, type AutocompleteItem } from '@/components/emoji/EmojiAutocomplete';
 import { MentionAutocomplete } from './MentionAutocomplete';
+import { AttachButton, PendingAttachments } from '@/components/attachments/ComposerAttachments';
+import { useComposerAttachments } from '@/components/attachments/useComposerAttachments';
+import { GifPickerPopover } from '@/components/embeds/GifPicker';
+import { useGifConfig } from '@/components/embeds/useGifConfig';
+import type { NewAttachment } from '@/lib/attachments';
 
 const COUNTER_FROM = MAX_MESSAGE_LENGTH - 500;
 const MAX_SUGGESTIONS = 8;
@@ -28,7 +33,12 @@ export interface MessageComposerProps {
   locked: boolean;
   customEmojis: CustomEmoji[];
   /** Receives content with mention tokens already serialized. Clearing the reply target is up to the caller. */
-  onSend: (content: string, options: { replyTo: string | null }) => void | Promise<unknown>;
+  onSend: (content: string, options: { replyTo: string | null; attachments?: NewAttachment[] }) => void | Promise<unknown>;
+  /**
+   * Enables the attach button, drag & drop, paste-from-clipboard and the GIF picker (when a key is configured).
+   * The caller's `onSend` must forward `options.attachments` to `sendMessage`.
+   */
+  allowAttachments?: boolean;
   /** Members, roles and (if allowed) @everyone. */
   mentionCandidates: readonly MentionCandidate[];
   replyingTo?: ComposerReplyTarget | null;
@@ -63,7 +73,7 @@ const TypingDots: React.FC = () => (
 
 export const MessageComposer: React.FC<MessageComposerProps> = ({
   label, placeholder, disabled, locked, customEmojis, onSend, mentionCandidates, replyingTo, onCancelReply,
-  typingUsers = [], onTyping, focusSignal = 0, composerAccessory, composerAboveSlot, showHint = true,
+  typingUsers = [], onTyping, focusSignal = 0, composerAccessory, composerAboveSlot, showHint = true, allowAttachments = false,
 }) => {
   const [value, setValue] = useState('');
   const [caret, setCaret] = useState(0);
@@ -73,6 +83,10 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pendingCaret = useRef<number | null>(null);
   const listId = useId();
+  const attachments = useComposerAttachments(allowAttachments);
+  const gifConfig = useGifConfig();
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
 
   // ── Mentions ("@xx") take precedence over emojis (":xx")
   const mentionQuery = useMemo(() => findMentionQuery(value, caret), [value, caret]);
@@ -140,15 +154,57 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
     setValue(next.slice(0, MAX_MESSAGE_LENGTH));
   };
 
-  const canSend = value.trim().length > 0 && !disabled && !locked;
+  const hasFiles = allowAttachments && attachments.count > 0;
+  const canSend = (value.trim().length > 0 || hasFiles) && !disabled && !locked && !attachments.uploading;
 
-  const handleSend = () => {
+  const handleSend = async () => {
     if (!canSend) return;
     const content = serializeMentions(value, prunePicks(value, picks));
+    let uploaded: NewAttachment[] | undefined;
+    if (hasFiles) {
+      // Upload first: if anything fails the draft and the files stay here and the message is NOT sent
+      const result = await attachments.uploadAll();
+      if (!result) return;
+      uploaded = result;
+    }
     setValue('');
     setPicks([]);
-    void onSend(content, { replyTo: replyingTo?.id ?? null });
+    attachments.clear();
+    void onSend(content, { replyTo: replyingTo?.id ?? null, ...(uploaded ? { attachments: uploaded } : {}) });
     textareaRef.current?.focus();
+  };
+
+  // ── Files: drag & drop and paste
+  const hasFilePayload = (e: React.DragEvent) => allowAttachments && !locked && !disabled && Array.from(e.dataTransfer?.types ?? []).includes('Files');
+  const onDragEnter = (e: React.DragEvent) => {
+    if (!hasFilePayload(e)) return;
+    e.preventDefault();
+    dragDepth.current += 1;
+    setDragging(true);
+  };
+  const onDragOver = (e: React.DragEvent) => {
+    if (!hasFilePayload(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+  const onDragLeave = (e: React.DragEvent) => {
+    if (!hasFilePayload(e)) return;
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragging(false);
+  };
+  const onDrop = (e: React.DragEvent) => {
+    if (!hasFilePayload(e)) return;
+    e.preventDefault();
+    dragDepth.current = 0;
+    setDragging(false);
+    attachments.addFiles(Array.from(e.dataTransfer.files));
+  };
+  const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!allowAttachments || locked || disabled) return;
+    const files = Array.from(e.clipboardData?.files ?? []);
+    if (files.length === 0) return;
+    e.preventDefault();
+    attachments.addFiles(files);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -161,7 +217,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
     if (e.key === 'Escape' && replyingTo && onCancelReply) { e.preventDefault(); onCancelReply(); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      handleSend();
+      void handleSend();
     }
   };
 
@@ -176,7 +232,21 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
   const typing = typingLabel(typingUsers);
 
   return (
-    <div className="relative px-4 pb-2 pt-1 flex-shrink-0">
+    <div
+      className="relative px-4 pb-2 pt-1 flex-shrink-0"
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      {dragging && (
+        <div
+          className="pointer-events-none absolute inset-x-2 inset-y-0 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-background/85 text-sm font-medium text-primary"
+          role="status"
+        >
+          Drop files to attach (up to 10)
+        </div>
+      )}
       {mode === 'emoji' && (
         <EmojiAutocomplete items={emojiItems} activeIndex={activeIdx} listId={listId} onPick={acceptEmoji} onHover={setActiveIdx} />
       )}
@@ -202,11 +272,14 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
         </div>
       )}
 
+      {/* Pending files: thumbnails / icons with remove buttons and upload progress */}
+      {allowAttachments && <PendingAttachments controller={attachments} attachedToReply={!!replyingTo} />}
+
       {/* EXTENSION SLOT (Media agent): upload previews etc. */}
       {composerAboveSlot}
 
       <div
-        className={`flex items-end gap-2 border border-border bg-nexus-darkest px-3 py-2 transition-shadow focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-primary/40 ${replyingTo ? 'rounded-b-lg' : 'rounded-lg'}`}
+        className={`flex items-end gap-2 border border-border bg-nexus-darkest px-3 py-2 transition-shadow focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-primary/40 ${replyingTo || hasFiles ? 'rounded-b-lg' : 'rounded-lg'}`}
       >
         <textarea
           ref={textareaRef}
@@ -219,6 +292,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
           }}
           onSelect={e => setCaret(e.currentTarget.selectionStart)}
           onKeyDown={handleKeyDown}
+          onPaste={onPaste}
           placeholder={locked ? "You don't have permission to send messages here" : (placeholder ?? label)}
           aria-label={label}
           role="combobox"
@@ -239,6 +313,24 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
               {remaining}
             </span>
           )}
+          {allowAttachments && <AttachButton controller={attachments} disabled={disabled || locked} onDone={() => textareaRef.current?.focus()} />}
+          {allowAttachments && gifConfig && (
+            <GifPickerPopover
+              config={gifConfig}
+              onPick={url => insertAtCursor(`${url} `)}
+              onCloseAutoFocus={e => { e.preventDefault(); textareaRef.current?.focus(); }}
+            >
+              <button
+                type="button"
+                disabled={disabled || locked}
+                aria-label="Open GIF picker"
+                title="GIFs"
+                className="rounded-md px-1.5 py-1 text-[11px] font-bold tracking-wide text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+              >
+                GIF
+              </button>
+            </GifPickerPopover>
+          )}
           {composerAccessory}
           <EmojiPickerPopover
             customEmojis={customEmojis}
@@ -257,13 +349,13 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
           </EmojiPickerPopover>
           <button
             type="button"
-            onClick={handleSend}
+            onClick={() => { void handleSend(); }}
             disabled={!canSend}
             aria-label="Send message"
             title="Send (Enter)"
             className="rounded-md p-1.5 text-primary transition-colors hover:bg-primary/10 disabled:text-muted-foreground/40 disabled:hover:bg-transparent"
           >
-            <SendHorizontal className="h-5 w-5" />
+            {attachments.uploading ? <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-label="Uploading files" /> : <SendHorizontal className="h-5 w-5" />}
           </button>
         </div>
       </div>

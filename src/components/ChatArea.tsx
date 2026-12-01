@@ -20,6 +20,10 @@ import { PinnedMessagesPanel } from '@/components/pins/PinnedMessagesPanel';
 import { JitsiVoicePanel } from '@/components/JitsiVoicePanel';
 import MessageItem, { type MessageExtras } from '@/components/MessageItem';
 import { MessageComposer, type ComposerReplyTarget } from '@/components/threads/MessageComposer';
+import { MessageAttachments } from '@/components/attachments/MessageAttachments';
+import { MessageEmbeds } from '@/components/embeds/MessageEmbeds';
+import { useAttachmentsRealtime } from '@/hooks/useAttachments';
+import type { NewAttachment } from '@/lib/attachments';
 import { ThreadPanel } from '@/components/threads/ThreadPanel';
 import { useMentionDirectory } from '@/components/threads/useMentionDirectory';
 import ReportMessageDialog from '@/components/moderation/ReportMessageDialog';
@@ -334,7 +338,13 @@ export interface ChatAreaSlots {
   renderEmbeds?: MessageExtras['renderEmbeds'];
 }
 
-const ChatArea: React.FC<ChatAreaSlots> = ({ composerAccessory, composerAboveSlot, renderAttachments, renderEmbeds }) => {
+/** Default renderers: attachments (images, video, audio, files) and embeds (link previews, inline images / GIFs). */
+const defaultRenderAttachments: NonNullable<MessageExtras['renderAttachments']> = m => <MessageAttachments message={m} />;
+const defaultRenderEmbeds: NonNullable<MessageExtras['renderEmbeds']> = m => <MessageEmbeds message={m} />;
+
+const ChatArea: React.FC<ChatAreaSlots> = ({
+  composerAccessory, composerAboveSlot, renderAttachments = defaultRenderAttachments, renderEmbeds = defaultRenderEmbeds,
+}) => {
   const {
     selectedChannelId, selectedServerId, showMembersSidebar, toggleMembersSidebar,
     activeVoiceChannelId, setActiveVoiceChannel,
@@ -347,6 +357,7 @@ const ChatArea: React.FC<ChatAreaSlots> = ({ composerAccessory, composerAboveSlo
     threadSummaries, lookupReply,
   } = useMessages(selectedChannelId);
 
+  useAttachmentsRealtime(selectedChannelId);
   const { can } = useChannelPermissions(selectedServerId, selectedChannelId);
   const canPin = can(PERM.MANAGE_MESSAGES);
   const canReact = can(PERM.ADD_REACTIONS);
@@ -508,9 +519,9 @@ const ChatArea: React.FC<ChatAreaSlots> = ({ composerAccessory, composerAboveSlo
     return out;
   }, [messages, lookupReply, resolver]);
 
-  const handleSend = useCallback((content: string, opts: { replyTo: string | null }) => {
+  const handleSend = useCallback((content: string, opts: { replyTo: string | null; attachments?: NewAttachment[] }) => {
     setReplyTarget(null);
-    return sendMessage(content, { replyTo: opts.replyTo, canMentionEveryone });
+    return sendMessage(content, { replyTo: opts.replyTo, canMentionEveryone, attachments: opts.attachments });
   }, [sendMessage, canMentionEveryone]);
 
   const voiceChannel = activeVoiceChannelId ? channels.find(c => c.id === activeVoiceChannelId) : null;
@@ -656,6 +667,7 @@ const ChatArea: React.FC<ChatAreaSlots> = ({ composerAccessory, composerAboveSlo
         focusSignal={focusSignal}
         composerAccessory={composerAccessory}
         composerAboveSlot={composerAboveSlot}
+        allowAttachments
       />
 
       <AlertDialog open={!!deleteTarget} onOpenChange={open => { if (!open) setDeleteTarget(null); }}>

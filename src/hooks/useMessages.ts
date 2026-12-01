@@ -7,6 +7,10 @@ import { extractMentions } from '@/lib/mentions';
 import {
   bumpThreadSummary, buildThreadSummaries, type ReplySource, type ThreadSummary,
 } from '@/lib/messageGrouping';
+import { MAX_ATTACHMENTS, contentForSend, type NewAttachment } from '@/lib/attachments';
+import {
+  dropAttachments, getCachedAttachments, removeStorageObjects, saveAttachments, setOptimisticAttachments,
+} from '@/hooks/useAttachments';
 
 export const MAX_MESSAGE_LENGTH = 4000;
 /** Messages fetched per page: the latest PAGE_SIZE first, older ones on demand. */
@@ -42,6 +46,8 @@ export interface SendOptions {
   replyTo?: string | null;
   /** Only honoured server-side with MANAGE_MESSAGES; the composer passes the real permission. */
   canMentionEveryone?: boolean;
+  /** Files already uploaded to storage; rows are inserted in message_attachments right after the message. */
+  attachments?: NewAttachment[];
 }
 
 const SUMMARY_CHUNK = 100;
@@ -73,6 +79,8 @@ export function useMessages(channelId: string | null, options: UseMessagesOption
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [summaries, setSummaries] = useState<ReadonlyMap<string, ThreadSummary>>(NO_SUMMARIES);
   const [targets, setTargets] = useState<Record<string, ReplySource | 'missing'>>({});
+  /** Uploaded files of messages still being sent (kept across retries), by temp id. */
+  const outbox = useRef(new Map<string, NewAttachment[]>());
   const scopeRef = useRef<string | null>(scopeKey);
   scopeRef.current = scopeKey;
   const requestedTargets = useRef<Set<string>>(new Set());
@@ -167,6 +175,14 @@ export function useMessages(channelId: string | null, options: UseMessagesOption
       const { data, error } = await supabase.from('messages').insert(row).select(MESSAGE_SELECT).single();
       if (error) throw error;
       const real = data as LocalMessage;
+      const files = outbox.current.get(tempId);
+      if (files?.length) {
+        // Message row exists: now the attachment rows. A failure leaves a "Retry" button on the message.
+        const saved = await saveAttachments(real, files);
+        if (!saved) toast.error('Your message was sent but its attachments could not be saved. Use "Retry" on the message.');
+        dropAttachments(tempId);
+      }
+      outbox.current.delete(tempId);
       setMessages(prev => {
         // The realtime INSERT may already have delivered the real row: never duplicate.
         const alreadyThere = prev.some(m => m.id === real.id);
@@ -184,7 +200,9 @@ export function useMessages(channelId: string | null, options: UseMessagesOption
   }, []);
 
   const sendMessage = useCallback(async (raw: string, opts: SendOptions = {}): Promise<boolean> => {
-    const content = raw.trim();
+    const files = (opts.attachments ?? []).slice(0, MAX_ATTACHMENTS);
+    // The database refuses empty content: attachment-only messages store a zero-width placeholder (hidden when rendered)
+    const content = contentForSend(raw, files.length);
     if (!channelId || !user || !content) return false;
     if (content.length > MAX_MESSAGE_LENGTH) {
       toast.error(`Messages are limited to ${MAX_MESSAGE_LENGTH} characters`);
@@ -207,6 +225,10 @@ export function useMessages(channelId: string | null, options: UseMessagesOption
       mention_everyone: mentions.everyone && !!opts.canMentionEveryone,
       profiles: { username: user.username, discriminator: '0000', avatar_url: user.avatarUrl ?? null, status: 'online' },
     };
+    if (files.length) {
+      outbox.current.set(tempId, files);
+      setOptimisticAttachments(tempId, { channel_id: channelId, user_id: user.id }, files);
+    }
     setMessages(prev => [...prev, optimistic]);
     const ok = await deliver(tempId, optimistic);
     if (!ok) toast.error('Message not sent. Use "Retry" to try again.');
@@ -225,6 +247,8 @@ export function useMessages(channelId: string | null, options: UseMessagesOption
 
   /** Drops a failed optimistic message without sending it. */
   const discardMessage = useCallback((tempId: string) => {
+    outbox.current.delete(tempId);
+    dropAttachments(tempId);
     setMessages(prev => prev.filter(m => m.id !== tempId));
   }, []);
 
@@ -249,6 +273,7 @@ export function useMessages(channelId: string | null, options: UseMessagesOption
   const deleteMessage = useCallback(async (messageId: string): Promise<boolean> => {
     if (isTempId(messageId)) { discardMessage(messageId); return true; }
     const previous = messages.find(m => m.id === messageId);
+    const attachmentUrls = getCachedAttachments(messageId).map(a => a.url);
     setMessages(prev => markRepliesGone(prev.filter(m => m.id !== messageId), messageId));
     const { error } = await supabase.from('messages').delete().eq('id', messageId);
     if (error) {
@@ -258,8 +283,11 @@ export function useMessages(channelId: string | null, options: UseMessagesOption
       toast.error('Failed to delete message');
       return false;
     }
+    // Attachment rows went away by cascade; the author also removes the files (best effort, RLS limits it to own folder)
+    if (user && previous?.user_id === user.id && attachmentUrls.length) void removeStorageObjects(attachmentUrls, user.id);
+    dropAttachments(messageId);
     return true;
-  }, [messages, discardMessage]);
+  }, [messages, discardMessage, user]);
 
   // Reset + fetch on channel / thread change
   useEffect(() => {

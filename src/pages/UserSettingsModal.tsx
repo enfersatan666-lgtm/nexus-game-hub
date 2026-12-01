@@ -1,21 +1,214 @@
-import React, { useState, useRef } from 'react';
-import { X, User, Shield, Eye, Palette, Bell, Mic, LogOut, Camera, Save } from 'lucide-react';
-import { useAuth } from '@/contexts/AuthContext';
-import { useApp } from '@/contexts/AppContext';
-import { supabase } from '@/lib/supabase';
-import { errorMessage } from '@/lib/errors';
-import { getInitials, getAvatarColor } from '@/data/mockData';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  X, UserRound, Radio, KeyRound, LogOut, Camera, Trash2, Undo2, Copy, Check, Loader2, AlertCircle, ImagePlus,
+} from 'lucide-react';
 import { toast } from 'sonner';
+import { useAuth, uploadPublicImage, removePublicImage } from '@/contexts/AuthContext';
+import { friendlyError, validateImageFile, IMAGE_ACCEPT } from '@/lib/errors';
+import { getInitials, getAvatarColor } from '@/data/mockData';
+import type { Profile, PresenceStatus, ProfileUpdate } from '@/types/database';
 
-type Section = 'account' | 'profile' | 'appearance' | 'privacy' | 'notifications';
+type Tab = 'profile' | 'presence' | 'account';
 
-const sections: { id: Section; label: string; icon: React.ReactNode }[] = [
-  { id: 'account', label: 'My Account', icon: <User className="w-4 h-4" /> },
-  { id: 'profile', label: 'Profile', icon: <Camera className="w-4 h-4" /> },
-  { id: 'appearance', label: 'Appearance', icon: <Palette className="w-4 h-4" /> },
-  { id: 'privacy', label: 'Privacy & Safety', icon: <Shield className="w-4 h-4" /> },
-  { id: 'notifications', label: 'Notifications', icon: <Bell className="w-4 h-4" /> },
+const TABS: { id: Tab; label: string; hint: string; icon: React.ReactNode }[] = [
+  { id: 'profile', label: 'Profile', hint: 'Avatar, banner, bio', icon: <UserRound className="w-4 h-4" /> },
+  { id: 'presence', label: 'Status', hint: 'Presence and custom status', icon: <Radio className="w-4 h-4" /> },
+  { id: 'account', label: 'Account', hint: 'Email, identity, sign out', icon: <KeyRound className="w-4 h-4" /> },
 ];
+
+const STATUS_OPTIONS: { value: PresenceStatus; label: string; desc: string; dot: string }[] = [
+  { value: 'online', label: 'Online', desc: 'Visible and available', dot: 'bg-nexus-green' },
+  { value: 'idle', label: 'Idle', desc: 'Away from the keyboard', dot: 'bg-nexus-yellow' },
+  { value: 'dnd', label: 'Do Not Disturb', desc: 'Focus mode, no interruptions', dot: 'bg-nexus-red' },
+  { value: 'offline', label: 'Invisible', desc: 'Appear offline to everyone', dot: 'bg-muted-foreground' },
+];
+
+const LIMITS = { username: 32, pronouns: 40, bio: 500, customStatus: 128 } as const;
+
+const inputCls =
+  'w-full bg-nexus-darkest border border-border rounded-md px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/60 ' +
+  'focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/60 transition-colors';
+const labelCls = 'block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5';
+
+/** Brouillon d'une image (avatar ou banniere) : nouveau fichier choisi, ou suppression demandee. */
+interface ImageDraft { file: File | null; removed: boolean }
+const NO_IMAGE_CHANGE: ImageDraft = { file: null, removed: false };
+
+interface Draft {
+  username: string;
+  pronouns: string;
+  bio: string;
+  status: PresenceStatus;
+  customStatus: string;
+  avatar: ImageDraft;
+  banner: ImageDraft;
+}
+
+function draftFromProfile(p: Profile | null, fallbackName: string): Draft {
+  return {
+    username: p?.username ?? fallbackName,
+    pronouns: p?.pronouns ?? '',
+    bio: p?.bio ?? '',
+    status: p?.status ?? 'online',
+    customStatus: p?.custom_status ?? '',
+    avatar: NO_IMAGE_CHANGE,
+    banner: NO_IMAGE_CHANGE,
+  };
+}
+
+/** Cree une URL d'apercu pour un File et la libere automatiquement. */
+function useObjectUrl(file: File | null): string | null {
+  const url = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+  return url;
+}
+
+const StatusDot: React.FC<{ status: PresenceStatus; className?: string }> = ({ status, className = '' }) => {
+  const opt = STATUS_OPTIONS.find(o => o.value === status) ?? STATUS_OPTIONS[0];
+  return <span aria-hidden className={`inline-block rounded-full ${opt.dot} ${className}`} />;
+};
+
+const CharCount: React.FC<{ value: string; max: number }> = ({ value, max }) => (
+  <span className={`text-[11px] tabular-nums ${value.length >= max ? 'text-nexus-yellow' : 'text-muted-foreground'}`}>
+    {value.length}/{max}
+  </span>
+);
+
+// ------------------------------------------------------------ IMAGE FIELD
+
+interface ImageFieldProps {
+  title: string;
+  help: string;
+  currentUrl: string | null;
+  draft: ImageDraft;
+  onChange: (d: ImageDraft) => void;
+  onError: (msg: string | null) => void;
+  variant: 'avatar' | 'banner';
+  fallbackLabel: string;
+  fallbackColor: string;
+}
+
+const ImageField: React.FC<ImageFieldProps> = ({
+  title, help, currentUrl, draft, onChange, onError, variant, fallbackLabel, fallbackColor,
+}) => {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const pickedUrl = useObjectUrl(draft.file);
+  const shownUrl = draft.removed ? null : pickedUrl ?? currentUrl;
+  const hasChange = !!draft.file || draft.removed;
+  const canRemove = !!draft.file || (!!currentUrl && !draft.removed);
+
+  const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // permet de re-choisir le meme fichier
+    if (!file) return;
+    const problem = validateImageFile(file);
+    if (problem) { onError(problem); return; }
+    onError(null);
+    onChange({ file, removed: false });
+  };
+
+  return (
+    <div>
+      <p className={labelCls}>{title}</p>
+      <div className="flex flex-col sm:flex-row gap-4">
+        {/* Square preview (crop-free: the full picture is kept, only displayed in a square frame) */}
+        {variant === 'avatar' ? (
+          <div className="flex items-end gap-3">
+            <button
+              type="button"
+              onClick={() => inputRef.current?.click()}
+              aria-label={`Change ${title.toLowerCase()}`}
+              className="group relative w-28 h-28 rounded-lg overflow-hidden border border-border bg-nexus-darkest focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              {shownUrl ? (
+                <img src={shownUrl} alt="" className="w-full h-full object-cover" />
+              ) : (
+                <span className="w-full h-full flex items-center justify-center text-3xl font-bold text-primary-foreground" style={{ background: fallbackColor }}>
+                  {fallbackLabel}
+                </span>
+              )}
+              <span className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex items-center justify-center">
+                <Camera className="w-6 h-6 text-white" />
+              </span>
+            </button>
+            {/* How it will look in chat */}
+            <div className="flex flex-col items-center gap-1.5" aria-hidden>
+              <div className="w-10 h-10 rounded-full overflow-hidden border border-border bg-nexus-darkest">
+                {shownUrl
+                  ? <img src={shownUrl} alt="" className="w-full h-full object-cover" />
+                  : <span className="w-full h-full flex items-center justify-center text-xs font-bold text-primary-foreground" style={{ background: fallbackColor }}>{fallbackLabel}</span>}
+              </div>
+              <div className="w-6 h-6 rounded-full overflow-hidden border border-border bg-nexus-darkest">
+                {shownUrl
+                  ? <img src={shownUrl} alt="" className="w-full h-full object-cover" />
+                  : <span className="w-full h-full block" style={{ background: fallbackColor }} />}
+              </div>
+              <span className="text-[10px] text-muted-foreground">in chat</span>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => inputRef.current?.click()}
+            aria-label={`Change ${title.toLowerCase()}`}
+            className="group relative w-full sm:w-72 h-24 rounded-lg overflow-hidden border border-border bg-gradient-to-r from-primary/30 to-nexus-neon/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            {shownUrl && <img src={shownUrl} alt="" className="w-full h-full object-cover" />}
+            {!shownUrl && (
+              <span className="absolute inset-0 flex items-center justify-center text-xs text-foreground/70">No banner</span>
+            )}
+            <span className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex items-center justify-center">
+              <ImagePlus className="w-6 h-6 text-white" />
+            </span>
+          </button>
+        )}
+
+        <div className="flex flex-col justify-center gap-2 min-w-0">
+          <p className="text-xs text-muted-foreground">{help}</p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => inputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border border-primary/50 text-primary hover:bg-primary/10 transition-colors"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              {shownUrl ? 'Change image' : 'Upload image'}
+            </button>
+            {canRemove && (
+              <button
+                type="button"
+                onClick={() => onChange({ file: null, removed: true })}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border border-border text-muted-foreground hover:text-nexus-red hover:border-nexus-red/50 transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Remove {variant}
+              </button>
+            )}
+            {hasChange && (
+              <button
+                type="button"
+                onClick={() => onChange(NO_IMAGE_CHANGE)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+                Undo
+              </button>
+            )}
+          </div>
+          {draft.file && (
+            <p className="text-[11px] text-nexus-neon truncate">
+              New image: {draft.file.name} ({(draft.file.size / 1024).toFixed(0)} KB) - saved when you click Save changes
+            </p>
+          )}
+          {draft.removed && <p className="text-[11px] text-nexus-yellow">Will be removed when you click Save changes</p>}
+        </div>
+      </div>
+      <input ref={inputRef} type="file" accept={IMAGE_ACCEPT} className="hidden" onChange={handleFile} />
+    </div>
+  );
+};
+
+// ------------------------------------------------------------------ MODAL
 
 interface UserSettingsModalProps {
   open: boolean;
@@ -23,67 +216,123 @@ interface UserSettingsModalProps {
 }
 
 const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) => {
-  const { user, logout } = useAuth();
-  const { currentUserProfile } = useApp();
-  const [section, setSection] = useState<Section>('account');
+  const { user, profile, logout, updateProfile } = useAuth();
+  const [tab, setTab] = useState<Tab>('profile');
+  const [draft, setDraft] = useState<Draft>(() => draftFromProfile(profile, user?.username ?? ''));
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
-  // Account form state
-  const [username, setUsername] = useState(currentUserProfile?.username ?? user?.username ?? '');
-  const [bio, setBio] = useState(currentUserProfile?.custom_status ?? '');
-  const [avatarFile, setAvatarFile] = useState<File | null>(null);
-  const [avatarPreview, setAvatarPreview] = useState<string | null>(currentUserProfile?.avatar_url ?? null);
-  const avatarRef = useRef<HTMLInputElement>(null);
+  const patchDraft = useCallback((p: Partial<Draft>) => setDraft(d => ({ ...d, ...p })), []);
+
+  // (Re)initialise the draft each time the modal opens, or when the profile row arrives.
+  const profileId = profile?.id;
+  useEffect(() => {
+    if (!open) return;
+    setDraft(draftFromProfile(profile, user?.username ?? ''));
+    setFormError(null);
+    setConfirmDiscard(false);
+    setTab('profile');
+    requestAnimationFrame(() => dialogRef.current?.focus());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, profileId]);
+
+  const avatarPreview = useObjectUrl(draft.avatar.file);
+  const bannerPreview = useObjectUrl(draft.banner.file);
+
+  const dirty = useMemo(() => {
+    if (!profile) return false;
+    return (
+      draft.username.trim() !== profile.username ||
+      draft.pronouns.trim() !== (profile.pronouns ?? '') ||
+      draft.bio.trim() !== (profile.bio ?? '') ||
+      draft.status !== profile.status ||
+      draft.customStatus.trim() !== (profile.custom_status ?? '') ||
+      !!draft.avatar.file || draft.avatar.removed ||
+      !!draft.banner.file || draft.banner.removed
+    );
+  }, [draft, profile]);
+
+  const requestClose = useCallback(() => {
+    if (saving) return;
+    if (dirty) { setConfirmDiscard(true); return; }
+    onClose();
+  }, [dirty, saving, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') requestClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, requestClose]);
 
   if (!open) return null;
 
-  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error('Avatar must be smaller than 5MB');
-      return;
-    }
-    setAvatarFile(file);
-    setAvatarPreview(URL.createObjectURL(file));
+  const handleCancel = () => {
+    setDraft(draftFromProfile(profile, user?.username ?? ''));
+    setFormError(null);
+    setConfirmDiscard(false);
+  };
+
+  const handleDiscardAndClose = () => {
+    handleCancel();
+    onClose();
+  };
+
+  const validate = (): string | null => {
+    const name = draft.username.trim();
+    if (name.length < 2) return 'Username must be at least 2 characters.';
+    if (name.length > LIMITS.username) return `Username must be at most ${LIMITS.username} characters.`;
+    return null;
   };
 
   const handleSave = async () => {
-    if (!user) return;
+    if (!user || !profile || saving || !dirty) return;
+    const problem = validate();
+    if (problem) { setFormError(problem); setTab('profile'); return; }
+
     setSaving(true);
+    setFormError(null);
+    setConfirmDiscard(false);
     try {
-      let avatarUrl = currentUserProfile?.avatar_url ?? null;
+      const patch: ProfileUpdate = {};
+      const name = draft.username.trim();
+      if (name !== profile.username) patch.username = name;
+      if (draft.pronouns.trim() !== (profile.pronouns ?? '')) patch.pronouns = draft.pronouns.trim() || null;
+      if (draft.bio.trim() !== (profile.bio ?? '')) patch.bio = draft.bio.trim() || null;
+      if (draft.status !== profile.status) patch.status = draft.status;
+      if (draft.customStatus.trim() !== (profile.custom_status ?? '')) patch.custom_status = draft.customStatus.trim() || null;
 
-      // Upload avatar if changed
-      if (avatarFile) {
-        const ext = avatarFile.name.split('.').pop();
-        const path = `${user.id}/avatar.${ext}`;
-        const { error: uploadError } = await supabase.storage
-          .from('avatars')
-          .upload(path, avatarFile, { upsert: true });
-
-        if (uploadError) {
-          toast.error('Failed to upload avatar: ' + uploadError.message);
-        } else {
-          const { data: urlData } = supabase.storage.from('avatars').getPublicUrl(path);
-          avatarUrl = urlData.publicUrl;
-        }
+      // 1) Images first: if an upload fails, nothing is saved and the user is told why.
+      if (draft.avatar.file) {
+        try { patch.avatar_url = await uploadPublicImage(user.id, 'avatar', draft.avatar.file); }
+        catch (e) { throw new Error('Avatar upload failed. ' + friendlyError(e)); }
+      } else if (draft.avatar.removed) {
+        patch.avatar_url = null;
+      }
+      if (draft.banner.file) {
+        try { patch.banner_url = await uploadPublicImage(user.id, 'banner', draft.banner.file); }
+        catch (e) { throw new Error('Banner upload failed. ' + friendlyError(e)); }
+      } else if (draft.banner.removed) {
+        patch.banner_url = null;
       }
 
-      // Update profile
-      const { error } = await supabase
-        .from('profiles')
-        .update({
-          username: username.trim() || currentUserProfile?.username,
-          custom_status: bio.trim() || null,
-          ...(avatarUrl !== currentUserProfile?.avatar_url ? { avatar_url: avatarUrl } : {}),
-        })
-        .eq('id', user.id);
+      // 2) Persist to profiles; AuthContext then exposes the fresh row to the whole app.
+      const res = await updateProfile(patch);
+      if (res.error || !res.profile) throw new Error(res.error ?? 'Could not save your profile.');
 
-      if (error) throw error;
-      toast.success('Profile updated!');
-    } catch (err: unknown) {
-      toast.error('Failed to save: ' + errorMessage(err));
+      // 3) Best-effort cleanup of removed files (after the row no longer points to them).
+      if (draft.avatar.removed && !draft.avatar.file) void removePublicImage(user.id, 'avatar');
+      if (draft.banner.removed && !draft.banner.file) void removePublicImage(user.id, 'banner');
+
+      setDraft(draftFromProfile(res.profile, user.username));
+      toast.success('Profile saved');
+    } catch (err) {
+      const msg = friendlyError(err);
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setSaving(false);
     }
@@ -94,277 +343,373 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
     onClose();
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div className="absolute inset-0 bg-black/70" onClick={onClose} />
-      <div className="relative z-10 w-full max-w-4xl h-[80vh] bg-nexus-darker border border-border rounded-lg flex overflow-hidden shadow-2xl">
-        {/* Sidebar */}
-        <div className="w-56 flex-shrink-0 bg-nexus-darkest py-6 px-2 flex flex-col gap-0.5">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground px-3 mb-2">User Settings</p>
-          {sections.map(s => (
-            <button
-              key={s.id}
-              onClick={() => setSection(s.id)}
-              className={`flex items-center gap-2.5 w-full px-3 py-2 rounded-md text-sm transition-colors text-left ${
-                section === s.id
-                  ? 'bg-nexus-light/30 text-foreground font-medium'
-                  : 'text-muted-foreground hover:bg-nexus-light/20 hover:text-foreground'
-              }`}
-            >
-              {s.icon}
-              {s.label}
-            </button>
-          ))}
+  const copy = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(key);
+      setTimeout(() => setCopied(c => (c === key ? null : c)), 1800);
+    } catch {
+      toast.error('Could not copy to the clipboard.');
+    }
+  };
 
-          <div className="mt-auto pt-4 border-t border-border/30 mx-1">
-            <button
-              onClick={handleLogout}
-              className="flex items-center gap-2.5 w-full px-3 py-2 rounded-md text-sm text-nexus-red hover:bg-nexus-red/10 transition-colors"
-            >
-              <LogOut className="w-4 h-4" />
-              Log Out
-            </button>
+  const tag = profile?.discriminator ?? user?.discriminator ?? '0000';
+  const shownName = draft.username.trim() || user?.username || '?';
+  const avatarUrl = draft.avatar.removed ? null : avatarPreview ?? profile?.avatar_url ?? null;
+  const bannerUrl = draft.banner.removed ? null : bannerPreview ?? profile?.banner_url ?? null;
+  const fallbackColor = getAvatarColor(user?.id ?? '');
+  const memberSince = profile?.created_at
+    ? new Date(profile.created_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+    : null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center sm:p-4">
+      <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={requestClose} aria-hidden />
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="user-settings-title"
+        tabIndex={-1}
+        className="relative z-10 w-full max-w-4xl h-full sm:h-[85vh] bg-nexus-darker sm:border border-border sm:rounded-xl flex flex-col md:flex-row overflow-hidden shadow-[0_0_0_1px_hsl(var(--primary)/0.15),0_0_40px_hsl(var(--primary)/0.12)] focus:outline-none"
+      >
+        {/* Sidebar tabs */}
+        <nav aria-label="User settings" className="md:w-60 flex-shrink-0 bg-nexus-darkest border-b md:border-b-0 md:border-r border-border p-2 md:py-6 flex md:flex-col gap-1 overflow-x-auto">
+          <h2 id="user-settings-title" className="hidden md:block text-[10px] font-semibold uppercase tracking-widest text-primary px-3 mb-2">
+            User settings
+          </h2>
+          <div role="tablist" aria-orientation="vertical" className="flex md:flex-col gap-1 flex-1 md:flex-none">
+            {TABS.map(t => (
+              <button
+                key={t.id}
+                role="tab"
+                id={`tab-${t.id}`}
+                aria-selected={tab === t.id}
+                aria-controls={`panel-${t.id}`}
+                onClick={() => setTab(t.id)}
+                className={`flex items-center gap-2.5 px-3 py-2 rounded-md text-sm text-left whitespace-nowrap transition-colors border-l-2 ${
+                  tab === t.id
+                    ? 'bg-primary/10 text-primary border-primary font-medium'
+                    : 'border-transparent text-muted-foreground hover:bg-nexus-light/20 hover:text-foreground'
+                }`}
+              >
+                {t.icon}
+                <span className="flex flex-col leading-tight">
+                  <span>{t.label}</span>
+                  <span className="hidden md:block text-[10px] font-normal text-muted-foreground">{t.hint}</span>
+                </span>
+              </button>
+            ))}
           </div>
-        </div>
+          <button
+            onClick={handleLogout}
+            className="md:mt-auto flex items-center gap-2.5 px-3 py-2 rounded-md text-sm text-nexus-red hover:bg-nexus-red/10 transition-colors whitespace-nowrap"
+          >
+            <LogOut className="w-4 h-4" />
+            Log out
+          </button>
+        </nav>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto p-8">
+        <div className="flex-1 min-w-0 flex flex-col relative">
           <button
-            onClick={onClose}
-            className="absolute top-4 right-4 w-8 h-8 rounded-full bg-nexus-light/30 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-nexus-light/50 transition-colors"
+            onClick={requestClose}
+            aria-label="Close settings"
+            className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/60 transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
 
-          {/* My Account */}
-          {section === 'account' && (
-            <div>
-              <h2 className="text-xl font-bold text-foreground mb-6">My Account</h2>
+          <div className="flex-1 overflow-y-auto p-5 sm:p-8">
+            {!profile && (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+                <Loader2 className="w-4 h-4 animate-spin" /> Loading your profile...
+              </div>
+            )}
 
-              {/* Avatar & Banner preview */}
-              <div className="relative mb-8">
-                <div className="h-24 rounded-t-lg bg-gradient-to-r from-primary/60 to-nexus-neon/40" />
-                <div className="absolute -bottom-6 left-4">
-                  <div className="relative">
-                    <div
-                      className="w-20 h-20 rounded-full border-4 border-nexus-darker overflow-hidden cursor-pointer"
-                      onClick={() => avatarRef.current?.click()}
-                    >
-                      {avatarPreview ? (
-                        <img src={avatarPreview} alt="Avatar" className="w-full h-full object-cover" />
-                      ) : (
-                        <div
-                          className="w-full h-full flex items-center justify-center text-xl font-bold text-primary-foreground"
-                          style={{ background: getAvatarColor(user?.id ?? '') }}
-                        >
-                          {getInitials(username || user?.username || '?')}
-                        </div>
-                      )}
-                    </div>
-                    <div
-                      className="absolute inset-0 rounded-full bg-black/50 flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity cursor-pointer"
-                      onClick={() => avatarRef.current?.click()}
-                    >
-                      <Camera className="w-5 h-5 text-white" />
-                    </div>
+            {profile && tab === 'profile' && (
+              <section role="tabpanel" id="panel-profile" aria-labelledby="tab-profile" className="space-y-7">
+                <header>
+                  <h3 className="text-xl font-bold text-foreground">Profile</h3>
+                  <p className="text-sm text-muted-foreground">This is how other people see you across Nexus.</p>
+                </header>
+
+                {/* Live preview */}
+                <div className="rounded-xl border border-border bg-nexus-darkest overflow-hidden max-w-md" aria-label="Profile preview">
+                  <div className="h-24 bg-gradient-to-r from-primary/40 to-nexus-neon/20 relative">
+                    {bannerUrl && <img src={bannerUrl} alt="" className="absolute inset-0 w-full h-full object-cover" />}
                   </div>
-                  <input ref={avatarRef} type="file" accept="image/*" className="hidden" onChange={handleAvatarChange} />
-                </div>
-              </div>
-
-              <div className="mt-10 space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">Username</label>
-                  <input
-                    value={username}
-                    onChange={e => setUsername(e.target.value)}
-                    className="w-full bg-nexus-darkest border border-border rounded-md px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">Email</label>
-                  <input
-                    value={user?.email ?? ''}
-                    readOnly
-                    className="w-full bg-nexus-darkest border border-border rounded-md px-3 py-2 text-sm text-foreground opacity-60 cursor-not-allowed"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">Custom Status</label>
-                  <input
-                    value={bio}
-                    onChange={e => setBio(e.target.value.slice(0, 128))}
-                    placeholder="Set a custom status..."
-                    className="w-full bg-nexus-darkest border border-border rounded-md px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-primary/50"
-                  />
-                </div>
-                <button
-                  onClick={handleSave}
-                  disabled={saving}
-                  className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-md text-sm font-medium hover:bg-primary/90 disabled:opacity-50 transition-colors"
-                >
-                  <Save className="w-4 h-4" />
-                  {saving ? 'Saving…' : 'Save Changes'}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Profile */}
-          {section === 'profile' && (
-            <div>
-              <h2 className="text-xl font-bold text-foreground mb-6">Profile</h2>
-              <div className="bg-nexus-darker border border-border rounded-lg p-5 space-y-4">
-                <div className="flex items-center gap-4">
-                  <div
-                    className="w-20 h-20 rounded-full flex items-center justify-center text-xl font-bold text-primary-foreground cursor-pointer overflow-hidden"
-                    style={{ background: avatarPreview ? undefined : getAvatarColor(user?.id ?? '') }}
-                    onClick={() => avatarRef.current?.click()}
-                  >
-                    {avatarPreview ? (
-                      <img src={avatarPreview} alt="avatar" className="w-full h-full object-cover" />
-                    ) : (
-                      getInitials(username)
+                  <div className="px-4 pb-4">
+                    <div className="-mt-9 flex items-end justify-between">
+                      <div className="relative">
+                        <div className="w-[72px] h-[72px] rounded-full overflow-hidden border-4 border-nexus-darkest bg-nexus-darkest">
+                          {avatarUrl ? (
+                            <img src={avatarUrl} alt={`${shownName}'s avatar`} className="w-full h-full object-cover" />
+                          ) : (
+                            <span className="w-full h-full flex items-center justify-center text-xl font-bold text-primary-foreground" style={{ background: fallbackColor }}>
+                              {getInitials(shownName)}
+                            </span>
+                          )}
+                        </div>
+                        <StatusDot status={draft.status} className="absolute bottom-0.5 right-0.5 w-4 h-4 border-[3px] border-nexus-darkest" />
+                      </div>
+                    </div>
+                    <p className="mt-2 text-base font-bold text-foreground break-words">
+                      {shownName}
+                      <span className="text-sm font-normal text-muted-foreground">#{tag}</span>
+                    </p>
+                    {draft.pronouns.trim() && <p className="text-xs text-muted-foreground">{draft.pronouns.trim()}</p>}
+                    {draft.customStatus.trim() && (
+                      <p className="mt-1 text-xs text-nexus-neon break-words">{draft.customStatus.trim()}</p>
+                    )}
+                    {draft.bio.trim() && (
+                      <p className="mt-3 pt-3 border-t border-border text-xs text-foreground/90 whitespace-pre-wrap break-words">
+                        {draft.bio.trim()}
+                      </p>
                     )}
                   </div>
+                </div>
+
+                <ImageField
+                  variant="avatar"
+                  title="Avatar"
+                  help="PNG, JPEG, WebP or GIF, up to 5 MB. A square image works best; it is never cropped, only displayed in a circle."
+                  currentUrl={profile.avatar_url}
+                  draft={draft.avatar}
+                  onChange={avatar => patchDraft({ avatar })}
+                  onError={setFormError}
+                  fallbackLabel={getInitials(shownName)}
+                  fallbackColor={fallbackColor}
+                />
+
+                <ImageField
+                  variant="banner"
+                  title="Banner"
+                  help="PNG, JPEG, WebP or GIF, up to 5 MB. Wide images (3:1) look best."
+                  currentUrl={profile.banner_url}
+                  draft={draft.banner}
+                  onChange={banner => patchDraft({ banner })}
+                  onError={setFormError}
+                  fallbackLabel=""
+                  fallbackColor={fallbackColor}
+                />
+
+                <div className="grid sm:grid-cols-2 gap-4">
                   <div>
-                    <p className="font-semibold text-foreground">{username || user?.username}</p>
-                    <p className="text-sm text-muted-foreground">#{currentUserProfile?.discriminator ?? '0000'}</p>
-                    <button
-                      onClick={() => avatarRef.current?.click()}
-                      className="mt-1 text-xs text-primary hover:underline"
-                    >
-                      Change Avatar
-                    </button>
+                    <label htmlFor="us-username" className={labelCls}>Username</label>
+                    <div className="flex items-stretch">
+                      <input
+                        id="us-username"
+                        value={draft.username}
+                        onChange={e => patchDraft({ username: e.target.value.slice(0, LIMITS.username) })}
+                        autoComplete="off"
+                        className={`${inputCls} rounded-r-none`}
+                      />
+                      <span className="px-3 flex items-center text-sm text-muted-foreground bg-nexus-light/20 border border-l-0 border-border rounded-r-md tabular-nums" title="Your tag is assigned automatically">
+                        #{tag}
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <label htmlFor="us-pronouns" className={labelCls}>Pronouns</label>
+                      <CharCount value={draft.pronouns} max={LIMITS.pronouns} />
+                    </div>
+                    <input
+                      id="us-pronouns"
+                      value={draft.pronouns}
+                      onChange={e => patchDraft({ pronouns: e.target.value.slice(0, LIMITS.pronouns) })}
+                      placeholder="e.g. they/them"
+                      className={inputCls}
+                    />
                   </div>
                 </div>
+
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">
-                    About Me <span className="normal-case font-normal">({190 - bio.length} chars left)</span>
-                  </label>
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="us-bio" className={labelCls}>About me</label>
+                    <CharCount value={draft.bio} max={LIMITS.bio} />
+                  </div>
                   <textarea
-                    value={bio}
-                    onChange={e => setBio(e.target.value.slice(0, 190))}
+                    id="us-bio"
+                    value={draft.bio}
+                    onChange={e => patchDraft({ bio: e.target.value.slice(0, LIMITS.bio) })}
                     placeholder="Tell everyone a bit about yourself..."
                     rows={4}
-                    className="w-full bg-nexus-darkest border border-border rounded-md px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-primary/50 resize-none"
+                    className={`${inputCls} resize-none`}
                   />
                 </div>
+              </section>
+            )}
+
+            {profile && tab === 'presence' && (
+              <section role="tabpanel" id="panel-presence" aria-labelledby="tab-presence" className="space-y-7 max-w-xl">
+                <header>
+                  <h3 className="text-xl font-bold text-foreground">Status</h3>
+                  <p className="text-sm text-muted-foreground">Choose how you appear in member lists and direct messages.</p>
+                </header>
+
+                <div role="radiogroup" aria-label="Presence status" className="grid sm:grid-cols-2 gap-3">
+                  {STATUS_OPTIONS.map(o => {
+                    const selected = draft.status === o.value;
+                    return (
+                      <button
+                        key={o.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => patchDraft({ status: o.value })}
+                        className={`flex items-center gap-3 p-3 rounded-lg border text-left transition-all ${
+                          selected
+                            ? 'border-primary bg-primary/10 shadow-[0_0_14px_hsl(var(--primary)/0.2)]'
+                            : 'border-border hover:border-primary/40 hover:bg-nexus-light/10'
+                        }`}
+                      >
+                        <StatusDot status={o.value} className="w-3.5 h-3.5 flex-shrink-0" />
+                        <span className="min-w-0">
+                          <span className="block text-sm font-medium text-foreground">{o.label}</span>
+                          <span className="block text-xs text-muted-foreground">{o.desc}</span>
+                        </span>
+                        {selected && <Check className="w-4 h-4 text-primary ml-auto flex-shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="us-custom" className={labelCls}>Custom status</label>
+                    <CharCount value={draft.customStatus} max={LIMITS.customStatus} />
+                  </div>
+                  <div className="relative">
+                    <input
+                      id="us-custom"
+                      value={draft.customStatus}
+                      onChange={e => patchDraft({ customStatus: e.target.value.slice(0, LIMITS.customStatus) })}
+                      placeholder="What's on your mind?"
+                      className={`${inputCls} pr-9`}
+                    />
+                    {draft.customStatus && (
+                      <button
+                        type="button"
+                        onClick={() => patchDraft({ customStatus: '' })}
+                        aria-label="Clear custom status"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {profile && tab === 'account' && (
+              <section role="tabpanel" id="panel-account" aria-labelledby="tab-account" className="space-y-6 max-w-xl">
+                <header>
+                  <h3 className="text-xl font-bold text-foreground">Account</h3>
+                  <p className="text-sm text-muted-foreground">Your sign-in details and identity.</p>
+                </header>
+
+                <div>
+                  <label htmlFor="us-email" className={labelCls}>Email</label>
+                  <input id="us-email" value={user?.email ?? ''} readOnly className={`${inputCls} opacity-70 cursor-not-allowed`} />
+                </div>
+
+                <div>
+                  <p className={labelCls}>Your Nexus tag</p>
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 bg-nexus-darkest border border-border rounded-md px-3 py-2 text-sm text-foreground">
+                      {profile.username}#{profile.discriminator}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => copy('tag', `${profile.username}#${profile.discriminator}`)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium border border-border text-muted-foreground hover:text-primary hover:border-primary/50 transition-colors"
+                    >
+                      {copied === 'tag' ? <Check className="w-3.5 h-3.5 text-nexus-green" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copied === 'tag' ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                  <p className="mt-1.5 text-xs text-muted-foreground">Friends can add you with this tag.</p>
+                </div>
+
+                {memberSince && (
+                  <div>
+                    <p className={labelCls}>Member since</p>
+                    <p className="text-sm text-foreground">{memberSince}</p>
+                  </div>
+                )}
+
+                <div className="pt-4 border-t border-border">
+                  <button
+                    onClick={handleLogout}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium border border-nexus-red/50 text-nexus-red hover:bg-nexus-red/10 transition-colors"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    Log out
+                  </button>
+                </div>
+              </section>
+            )}
+          </div>
+
+          {/* Save bar */}
+          <div
+            className={`flex-shrink-0 border-t px-5 sm:px-8 py-3 flex flex-wrap items-center gap-3 transition-colors ${
+              dirty ? 'border-primary/40 bg-nexus-darkest' : 'border-border bg-nexus-darker'
+            }`}
+          >
+            <div className="flex-1 min-w-[10rem] text-sm" role="status" aria-live="polite">
+              {formError ? (
+                <span className="flex items-start gap-1.5 text-nexus-red">
+                  <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                  <span>{formError}</span>
+                </span>
+              ) : confirmDiscard ? (
+                <span className="text-nexus-yellow">You have unsaved changes. Discard them?</span>
+              ) : dirty ? (
+                <span className="text-foreground">You have unsaved changes</span>
+              ) : (
+                <span className="text-muted-foreground">All changes saved</span>
+              )}
+            </div>
+
+            {confirmDiscard ? (
+              <>
+                <button
+                  onClick={() => setConfirmDiscard(false)}
+                  className="px-3 py-2 rounded-md text-sm text-foreground border border-border hover:border-primary/50 transition-colors"
+                >
+                  Keep editing
+                </button>
+                <button
+                  onClick={handleDiscardAndClose}
+                  className="px-3 py-2 rounded-md text-sm font-medium bg-nexus-red/90 text-white hover:bg-nexus-red transition-colors"
+                >
+                  Discard and close
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  onClick={handleCancel}
+                  disabled={!dirty || saving}
+                  className="px-3 py-2 rounded-md text-sm text-muted-foreground hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                >
+                  Cancel
+                </button>
                 <button
                   onClick={handleSave}
-                  disabled={saving}
-                  className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-md text-sm font-medium hover:bg-primary/90 disabled:opacity-50 transition-colors"
+                  disabled={!dirty || saving || !profile}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-md text-sm font-semibold bg-primary text-primary-foreground hover:bg-primary/90 shadow-[0_0_16px_hsl(var(--primary)/0.35)] disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed transition-all"
                 >
-                  <Save className="w-4 h-4" />
-                  {saving ? 'Saving…' : 'Save Changes'}
+                  {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {saving ? 'Saving...' : 'Save changes'}
                 </button>
-              </div>
-            </div>
-          )}
-
-          {/* Appearance */}
-          {section === 'appearance' && (
-            <div>
-              <h2 className="text-xl font-bold text-foreground mb-6">Appearance</h2>
-              <div className="space-y-6">
-                <div>
-                  <p className="text-sm font-semibold text-foreground mb-3">Theme</p>
-                  <div className="flex gap-3">
-                    {(['Dark', 'Light'] as const).map(theme => (
-                      <button
-                        key={theme}
-                        className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-colors ${
-                          theme === 'Dark'
-                            ? 'border-primary bg-primary/10'
-                            : 'border-border hover:border-border/80'
-                        }`}
-                      >
-                        <div className={`w-16 h-10 rounded ${theme === 'Dark' ? 'bg-nexus-darkest' : 'bg-slate-100'}`} />
-                        <span className="text-sm font-medium text-foreground">{theme}</span>
-                        {theme === 'Dark' && <span className="text-[10px] text-primary font-medium">Active</span>}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <p className="text-sm font-semibold text-foreground mb-3">Message Display</p>
-                  <div className="flex gap-3">
-                    {(['Cozy', 'Compact'] as const).map(mode => (
-                      <button
-                        key={mode}
-                        className={`px-4 py-2 rounded-md text-sm border transition-colors ${
-                          mode === 'Cozy'
-                            ? 'border-primary text-primary'
-                            : 'border-border text-muted-foreground hover:border-border/80'
-                        }`}
-                      >
-                        {mode}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between py-3 border-b border-border/30">
-                  <div>
-                    <p className="text-sm font-medium text-foreground">Enable Animations</p>
-                    <p className="text-xs text-muted-foreground">Reduce motion for accessibility</p>
-                  </div>
-                  <div className="w-11 h-6 bg-primary rounded-full relative cursor-pointer">
-                    <div className="w-4 h-4 bg-white rounded-full absolute top-1 right-1 transition-all" />
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Privacy */}
-          {section === 'privacy' && (
-            <div>
-              <h2 className="text-xl font-bold text-foreground mb-6">Privacy & Safety</h2>
-              <div className="space-y-4">
-                {[
-                  { label: 'Allow DMs from server members', desc: 'People in your servers can send you direct messages', enabled: true },
-                  { label: 'Show online status', desc: 'Others can see when you\'re online', enabled: true },
-                  { label: 'Allow friend requests', desc: 'Anyone can send you a friend request', enabled: true },
-                ].map(item => (
-                  <div key={item.label} className="flex items-center justify-between py-3 border-b border-border/30">
-                    <div>
-                      <p className="text-sm font-medium text-foreground">{item.label}</p>
-                      <p className="text-xs text-muted-foreground">{item.desc}</p>
-                    </div>
-                    <div className={`w-11 h-6 ${item.enabled ? 'bg-primary' : 'bg-nexus-light'} rounded-full relative cursor-pointer transition-colors`}>
-                      <div className={`w-4 h-4 bg-white rounded-full absolute top-1 transition-all ${item.enabled ? 'right-1' : 'left-1'}`} />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Notifications */}
-          {section === 'notifications' && (
-            <div>
-              <h2 className="text-xl font-bold text-foreground mb-6">Notifications</h2>
-              <div className="space-y-4">
-                {[
-                  { label: 'Desktop Notifications', desc: 'Show notifications on your desktop', enabled: true },
-                  { label: 'Message Sounds', desc: 'Play sounds for new messages', enabled: true },
-                  { label: 'Friend Request Alerts', desc: 'Notify when someone sends a friend request', enabled: true },
-                ].map(item => (
-                  <div key={item.label} className="flex items-center justify-between py-3 border-b border-border/30">
-                    <div>
-                      <p className="text-sm font-medium text-foreground">{item.label}</p>
-                      <p className="text-xs text-muted-foreground">{item.desc}</p>
-                    </div>
-                    <div className={`w-11 h-6 ${item.enabled ? 'bg-primary' : 'bg-nexus-light'} rounded-full relative cursor-pointer transition-colors`}>
-                      <div className={`w-4 h-4 bg-white rounded-full absolute top-1 transition-all ${item.enabled ? 'right-1' : 'left-1'}`} />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+              </>
+            )}
+          </div>
         </div>
       </div>
     </div>

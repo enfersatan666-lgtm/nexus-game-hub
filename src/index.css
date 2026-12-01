@@ -1,63 +1,135 @@
+/*
+ * NEXUS DESIGN LANGUAGE  -  "Cyber-neon dark"
+ * ---------------------------------------------------------------------------
+ * Near-black cool-tinted surfaces, turquoise primary (hue ~172), violet
+ * secondary accent used sparingly, 1px crisp borders, soft neon glow on
+ * active / focus states, grain + gradient-mesh backdrop.
+ *
+ * FONTS (Tailwind): font-sans = Inter (body), font-display = Space Grotesk
+ *   (titles, server / channel names), font-mono = JetBrains Mono (tags,
+ *   timestamps, IDs, counters).
+ *
+ * EXISTING TOKENS (values changed, names unchanged):
+ *   --background / --card / --popover / --primary / --secondary / --muted /
+ *   --accent / --border / --input / --ring / --nexus-bg-* / --nexus-accent* /
+ *   --nexus-green|yellow|red|neon / --nexus-text-* / --sidebar-*
+ *   NOTE: --primary-foreground is now DARK (text on turquoise). --accent is
+ *   now a subtle turquoise-tinted surface (hover state), not the solid brand.
+ *
+ * NEW TOKENS (CSS vars, HSL triplets) :
+ *   --nexus-violet, --nexus-violet-glow   secondary accent (sparingly!)
+ *   --nexus-border-strong                 brighter 1px border (hover/active)
+ *   --nexus-surface                       floating panel surface
+ *   --nexus-surface-raised                inputs / raised chips inside panels
+ *   --nexus-gap                           gap between floating panels (0.75rem)
+ *   --nexus-radius-panel                  radius of floating panels (1.25rem)
+ *   --nexus-ease / --nexus-dur            motion curve (cubic-bezier) / 180ms
+ * Tailwind colors: nexus-violet, nexus-violet-glow, nexus-surface,
+ *   nexus-raised, nexus-border-strong (e.g. text-nexus-violet, bg-nexus-raised).
+ * Tailwind fonts : font-display, font-mono, font-sans.
+ * Tailwind anim  : animate-nexus-panel-in, animate-nexus-pop, animate-nexus-fade-in,
+ *   animate-nexus-glow-pulse, animate-nexus-slide-in-left, animate-scale-in,
+ *   animate-nexus-shimmer.
+ *
+ * UTILITY CLASSES (index.css):
+ *   .nexus-panel          floating rounded card (border + shadow + blur)
+ *   .nexus-panel-enter    entrance animation for a panel
+ *   .nexus-glow / -sm / -lg          turquoise neon glow (box-shadow)
+ *   .nexus-glow-violet               violet glow
+ *   .nexus-glow-text                 neon text-shadow
+ *   .nexus-ring-glow                 glow that only appears on :focus-visible / :focus-within
+ *   .nexus-hover-glow                glow + brighter border on hover
+ *   .nexus-gradient / .nexus-gradient-text   turquoise -> cyan
+ *   .nexus-gradient-violet                   violet -> turquoise (rare accents)
+ *   .nexus-glass                     translucent blurred surface
+ *   .nexus-grain                     animated-free grain overlay (pseudo-element, put on a relative parent)
+ *   .nexus-mesh                      gradient-mesh background
+ *   .nexus-tag                       mono uppercase micro-label (timestamps, tags)
+ *   .nexus-mono                      JetBrains Mono, tabular numbers
+ *   .nexus-hairline                  1px gradient line on top edge of an element
+ *   .nexus-press                     tactile press feedback (scale .97)
+ *   .nexus-lift                      hover raise (translateY -1px)
+ *   .nexus-row                       list row: hover surface + active state via [data-active="true"]
+ *   .nexus-input                     dark input with neon focus ring
+ *   .nexus-pill                      small active indicator pill (rail)
+ *   .nexus-scroll                    thin scrollbar (default scrollbars are already styled)
+ *
+ * Reduced motion: every animation / transition is neutralised under
+ * prefers-reduced-motion. Keyboard focus: global :focus-visible neon ring.
+ */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap');
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
   :root {
-    --background: 200 18% 14%;
-    --foreground: 180 10% 92%;
+    --background: 230 30% 7%;
+    --foreground: 180 14% 93%;
 
-    --card: 200 20% 10%;
-    --card-foreground: 180 10% 92%;
+    --card: 230 28% 8.5%;
+    --card-foreground: 180 14% 93%;
 
-    --popover: 200 20% 10%;
-    --popover-foreground: 180 10% 92%;
+    --popover: 230 30% 6.5%;
+    --popover-foreground: 180 14% 93%;
 
-    --primary: 168 72% 45%;
-    --primary-foreground: 0 0% 100%;
+    --primary: 172 86% 48%;
+    --primary-foreground: 230 40% 5%;
 
-    --secondary: 200 16% 12%;
-    --secondary-foreground: 180 10% 75%;
+    --secondary: 229 22% 13%;
+    --secondary-foreground: 180 12% 80%;
 
-    --muted: 200 14% 18%;
-    --muted-foreground: 195 10% 50%;
+    --muted: 229 20% 14%;
+    --muted-foreground: 220 10% 62%;
 
-    --accent: 168 72% 45%;
-    --accent-foreground: 0 0% 100%;
+    --accent: 172 40% 14%;
+    --accent-foreground: 172 90% 72%;
 
-    --destructive: 0 72% 55%;
+    --destructive: 350 82% 60%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 200 14% 16%;
-    --input: 200 14% 16%;
-    --ring: 168 72% 45%;
+    --border: 228 20% 17%;
+    --input: 228 20% 17%;
+    --ring: 172 86% 55%;
 
-    --radius: 0.5rem;
+    --radius: 0.75rem;
 
-    /* Nexus custom tokens */
-    --nexus-bg-darkest: 200 22% 7%;
-    --nexus-bg-darker: 200 20% 10%;
-    --nexus-bg-dark: 200 18% 14%;
-    --nexus-bg-light: 200 14% 20%;
-    --nexus-bg-hover: 200 12% 24%;
-    --nexus-accent: 168 72% 45%;
-    --nexus-accent-glow: 168 72% 55%;
-    --nexus-green: 152 55% 48%;
-    --nexus-yellow: 42 90% 55%;
-    --nexus-red: 0 72% 55%;
-    --nexus-neon: 180 80% 55%;
-    --nexus-text-primary: 180 10% 92%;
-    --nexus-text-secondary: 195 10% 62%;
-    --nexus-text-muted: 195 8% 42%;
+    /* Nexus custom tokens (existing names) */
+    --nexus-bg-darkest: 232 36% 4%;
+    --nexus-bg-darker: 230 30% 7%;
+    --nexus-bg-dark: 230 27% 10%;
+    --nexus-bg-light: 229 22% 15%;
+    --nexus-bg-hover: 229 20% 20%;
+    --nexus-accent: 172 86% 48%;
+    --nexus-accent-glow: 172 95% 60%;
+    --nexus-green: 150 72% 50%;
+    --nexus-yellow: 44 95% 58%;
+    --nexus-red: 350 82% 60%;
+    --nexus-neon: 186 95% 56%;
+    --nexus-text-primary: 180 14% 93%;
+    --nexus-text-secondary: 220 11% 68%;
+    --nexus-text-muted: 222 9% 52%;
 
-    --sidebar-background: 200 22% 7%;
-    --sidebar-foreground: 180 10% 75%;
-    --sidebar-primary: 168 72% 45%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 200 18% 14%;
-    --sidebar-accent-foreground: 180 10% 92%;
-    --sidebar-border: 200 14% 16%;
-    --sidebar-ring: 168 72% 45%;
+    /* Nexus custom tokens (new) */
+    --nexus-violet: 262 88% 70%;
+    --nexus-violet-glow: 268 95% 76%;
+    --nexus-border-strong: 228 18% 26%;
+    --nexus-surface: 230 28% 8.5%;
+    --nexus-surface-raised: 229 24% 12%;
+    --nexus-gap: 0.75rem;
+    --nexus-radius-panel: 1.25rem;
+    --nexus-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --nexus-dur: 180ms;
+
+    --sidebar-background: 230 30% 7%;
+    --sidebar-foreground: 180 12% 80%;
+    --sidebar-primary: 172 86% 48%;
+    --sidebar-primary-foreground: 230 40% 5%;
+    --sidebar-accent: 229 22% 13%;
+    --sidebar-accent-foreground: 180 14% 93%;
+    --sidebar-border: 228 20% 17%;
+    --sidebar-ring: 172 86% 55%;
   }
 }
 
@@ -66,9 +138,40 @@
     @apply border-border;
   }
 
+  html {
+    color-scheme: dark;
+  }
+
   body {
-    @apply bg-background text-foreground;
-    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    @apply bg-background text-foreground font-sans antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+    background-color: hsl(var(--nexus-bg-darkest));
+    background-image:
+      radial-gradient(60rem 40rem at 8% -10%, hsl(var(--nexus-accent) / 0.13), transparent 60%),
+      radial-gradient(50rem 36rem at 105% 5%, hsl(var(--nexus-violet) / 0.12), transparent 60%),
+      radial-gradient(48rem 34rem at 55% 115%, hsl(var(--nexus-neon) / 0.07), transparent 60%);
+    background-attachment: fixed;
+  }
+
+  h1, h2, h3, h4 {
+    @apply font-display tracking-tight;
+  }
+
+  ::selection {
+    background: hsl(var(--primary) / 0.3);
+    color: hsl(var(--foreground));
+  }
+
+  /* Keyboard focus: neon ring (mouse clicks stay clean) */
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+    border-radius: 0.5rem;
+    box-shadow: 0 0 0 4px hsl(var(--ring) / 0.18);
+  }
+  input:focus-visible,
+  textarea:focus-visible {
+    outline-offset: 0;
   }
 
   /* Custom scrollbar */
@@ -77,24 +180,59 @@
     height: 8px;
   }
   ::-webkit-scrollbar-track {
-    background: hsl(var(--nexus-bg-darker));
+    background: transparent;
   }
   ::-webkit-scrollbar-thumb {
     background: hsl(var(--nexus-bg-light));
-    border-radius: 4px;
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
   }
   ::-webkit-scrollbar-thumb:hover {
     background: hsl(var(--nexus-bg-hover));
+    background-clip: padding-box;
+    border: 2px solid transparent;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--nexus-bg-light)) transparent;
   }
 }
 
 @layer utilities {
+  /* ---- Glow ---- */
   .nexus-glow {
-    box-shadow: 0 0 15px hsl(var(--nexus-accent) / 0.3), 0 0 30px hsl(var(--nexus-accent) / 0.1);
+    box-shadow: 0 0 18px hsl(var(--nexus-accent) / 0.35), 0 0 42px hsl(var(--nexus-accent) / 0.12);
   }
   .nexus-glow-sm {
-    box-shadow: 0 0 8px hsl(var(--nexus-accent) / 0.25);
+    box-shadow: 0 0 10px hsl(var(--nexus-accent) / 0.35), 0 0 2px hsl(var(--nexus-accent) / 0.5);
   }
+  .nexus-glow-lg {
+    box-shadow: 0 0 28px hsl(var(--nexus-accent) / 0.4), 0 0 80px hsl(var(--nexus-accent) / 0.15);
+  }
+  .nexus-glow-violet {
+    box-shadow: 0 0 16px hsl(var(--nexus-violet) / 0.4), 0 0 40px hsl(var(--nexus-violet) / 0.12);
+  }
+  .nexus-glow-text {
+    text-shadow: 0 0 12px hsl(var(--nexus-accent) / 0.6);
+  }
+  .nexus-ring-glow {
+    transition: box-shadow var(--nexus-dur) var(--nexus-ease), border-color var(--nexus-dur) var(--nexus-ease);
+  }
+  .nexus-ring-glow:focus-visible,
+  .nexus-ring-glow:focus-within {
+    border-color: hsl(var(--primary) / 0.7);
+    box-shadow: 0 0 0 1px hsl(var(--primary) / 0.5), 0 0 18px hsl(var(--primary) / 0.25);
+  }
+  .nexus-hover-glow {
+    transition: box-shadow var(--nexus-dur) var(--nexus-ease), border-color var(--nexus-dur) var(--nexus-ease);
+  }
+  .nexus-hover-glow:hover {
+    border-color: hsl(var(--primary) / 0.5);
+    box-shadow: 0 0 14px hsl(var(--primary) / 0.22);
+  }
+
+  /* ---- Gradients ---- */
   .nexus-gradient {
     background: linear-gradient(135deg, hsl(var(--nexus-accent)), hsl(var(--nexus-neon)));
   }
@@ -104,10 +242,132 @@
     -webkit-text-fill-color: transparent;
     background-clip: text;
   }
+  .nexus-gradient-violet {
+    background: linear-gradient(135deg, hsl(var(--nexus-violet)), hsl(var(--nexus-accent)));
+  }
   .nexus-glass {
-    background: hsl(var(--nexus-bg-darker) / 0.8);
-    backdrop-filter: blur(12px);
-    border: 1px solid hsl(var(--border) / 0.5);
+    background: hsl(var(--nexus-bg-darker) / 0.7);
+    backdrop-filter: blur(14px) saturate(140%);
+    -webkit-backdrop-filter: blur(14px) saturate(140%);
+    border: 1px solid hsl(var(--border));
+  }
+
+  /* ---- Surfaces ---- */
+  .nexus-panel {
+    position: relative;
+    background: hsl(var(--nexus-surface) / 0.86);
+    border: 1px solid hsl(var(--border));
+    border-radius: var(--nexus-radius-panel);
+    box-shadow: 0 1px 0 hsl(0 0% 100% / 0.03) inset, 0 18px 40px -18px hsl(232 60% 2% / 0.9);
+    backdrop-filter: blur(16px) saturate(130%);
+    -webkit-backdrop-filter: blur(16px) saturate(130%);
+    overflow: hidden;
+  }
+  .nexus-panel-enter {
+    animation: nexus-panel-in 0.45s var(--nexus-ease) both;
+  }
+  .nexus-hairline {
+    position: relative;
+  }
+  .nexus-hairline::before {
+    content: '';
+    position: absolute;
+    left: 12%;
+    right: 12%;
+    top: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, hsl(var(--primary) / 0.55), transparent);
+    pointer-events: none;
+  }
+  .nexus-mesh {
+    background-color: hsl(var(--nexus-bg-darkest));
+    background-image:
+      radial-gradient(60rem 40rem at 8% -10%, hsl(var(--nexus-accent) / 0.13), transparent 60%),
+      radial-gradient(50rem 36rem at 105% 5%, hsl(var(--nexus-violet) / 0.12), transparent 60%),
+      radial-gradient(48rem 34rem at 55% 115%, hsl(var(--nexus-neon) / 0.07), transparent 60%);
+  }
+  .nexus-grain {
+    position: relative;
+    isolation: isolate;
+  }
+  .nexus-grain::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    opacity: 0.07;
+    mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.9 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  }
+
+  /* ---- Typography ---- */
+  .nexus-tag {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 0.6875rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: hsl(var(--nexus-text-muted));
+  }
+  .nexus-mono {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ---- Interaction ---- */
+  .nexus-press {
+    transition: transform 120ms var(--nexus-ease);
+  }
+  .nexus-press:active {
+    transform: scale(0.96);
+  }
+  .nexus-lift {
+    transition: transform var(--nexus-dur) var(--nexus-ease), box-shadow var(--nexus-dur) var(--nexus-ease);
+  }
+  .nexus-lift:hover {
+    transform: translateY(-1px);
+  }
+  .nexus-row {
+    position: relative;
+    transition: background-color var(--nexus-dur) var(--nexus-ease), color var(--nexus-dur) var(--nexus-ease), box-shadow var(--nexus-dur) var(--nexus-ease);
+  }
+  .nexus-row:hover {
+    background: hsl(var(--nexus-bg-light) / 0.55);
+  }
+  .nexus-row[data-active='true'] {
+    background: linear-gradient(90deg, hsl(var(--primary) / 0.16), hsl(var(--primary) / 0.04));
+    box-shadow: inset 2px 0 0 hsl(var(--primary)), 0 0 18px -6px hsl(var(--primary) / 0.45);
+    color: hsl(var(--foreground));
+  }
+  .nexus-input {
+    background: hsl(var(--nexus-surface-raised));
+    border: 1px solid hsl(var(--border));
+    border-radius: 0.625rem;
+    color: hsl(var(--foreground));
+    transition: border-color var(--nexus-dur) var(--nexus-ease), box-shadow var(--nexus-dur) var(--nexus-ease);
+  }
+  .nexus-input::placeholder {
+    color: hsl(var(--nexus-text-muted));
+  }
+  .nexus-input:focus,
+  .nexus-input:focus-within {
+    outline: none;
+    border-color: hsl(var(--primary) / 0.7);
+    box-shadow: 0 0 0 3px hsl(var(--primary) / 0.14), 0 0 16px hsl(var(--primary) / 0.18);
+  }
+  .nexus-pill {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    width: 4px;
+    border-radius: 0 999px 999px 0;
+    background: hsl(var(--primary));
+    transform: translateY(-50%);
+    box-shadow: 0 0 12px hsl(var(--primary) / 0.9);
+    transition: height 220ms var(--nexus-ease), opacity 220ms var(--nexus-ease);
+  }
+  .nexus-scroll {
+    scrollbar-width: thin;
   }
 }
 
@@ -127,4 +387,29 @@
   0% { opacity: 0.3; }
   50% { opacity: 1; }
   100% { opacity: 0.3; }
+}
+@keyframes nexus-panel-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes nexus-pop {
+  0% { transform: scale(0.85); opacity: 0; }
+  60% { transform: scale(1.04); opacity: 1; }
+  100% { transform: scale(1); }
+}
+@keyframes nexus-glow-pulse {
+  0%, 100% { box-shadow: 0 0 8px hsl(var(--nexus-accent) / 0.3); }
+  50% { box-shadow: 0 0 18px hsl(var(--nexus-accent) / 0.65); }
+}
+
+/* Respect reduced motion: no animation, no smooth transitions */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

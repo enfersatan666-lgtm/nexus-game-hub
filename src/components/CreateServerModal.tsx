@@ -8,6 +8,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import NexusLogo from '@/components/NexusLogo';
 import { useApp } from '@/contexts/AppContext';
 import { toast } from 'sonner';
 
@@ -18,7 +19,7 @@ interface Props {
 }
 
 const CreateServerModal: React.FC<Props> = ({ open, onClose, createServer }) => {
-  const { setSelectedServer, setSelectedChannel } = useApp();
+  const { setSelectedServer } = useApp();
   const [name, setName] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -41,10 +42,11 @@ const CreateServerModal: React.FC<Props> = ({ open, onClose, createServer }) => 
 
   return (
     <Dialog open={open} onOpenChange={v => { if (!v) onClose(); }}>
-      <DialogContent className="bg-nexus-darker border-border max-w-sm">
+      <DialogContent className="nexus-hairline bg-popover/95 backdrop-blur-xl border-border rounded-2xl max-w-sm shadow-[0_0_60px_-12px_hsl(var(--primary)/0.25)]">
         <DialogHeader>
-          <DialogTitle className="text-foreground text-xl font-bold text-center">
-            Create Your Server
+          <div className="mx-auto mb-1 nexus-glow rounded-[28%]"><NexusLogo size={44} /></div>
+          <DialogTitle className="font-display text-foreground text-xl font-bold text-center">
+            Create your server
           </DialogTitle>
           <p className="text-sm text-muted-foreground text-center mt-1">
             Give your server a name to get started.
@@ -52,7 +54,7 @@ const CreateServerModal: React.FC<Props> = ({ open, onClose, createServer }) => 
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4 mt-2">
           <div className="space-y-2">
-            <Label htmlFor="server-name" className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <Label htmlFor="server-name" className="nexus-tag">
               Server Name
             </Label>
             <Input
@@ -60,7 +62,7 @@ const CreateServerModal: React.FC<Props> = ({ open, onClose, createServer }) => 
               value={name}
               onChange={e => setName(e.target.value)}
               placeholder="My Awesome Server"
-              className="bg-nexus-darkest border-border text-foreground placeholder:text-muted-foreground/50"
+              className="nexus-input h-10"
               maxLength={100}
               autoFocus
             />
@@ -77,9 +79,9 @@ const CreateServerModal: React.FC<Props> = ({ open, onClose, createServer }) => 
             <Button
               type="submit"
               disabled={!name.trim() || loading}
-              className="flex-1 nexus-gradient text-primary-foreground font-semibold"
+              className="flex-1 nexus-gradient text-primary-foreground font-semibold hover:nexus-glow nexus-press border-0 hover:opacity-100"
             >
-              {loading ? 'Creating...' : 'Create Server'}
+              {loading ? 'Creating...' : 'Create server'}
             </Button>
           </div>
         </form>

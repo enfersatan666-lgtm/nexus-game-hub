@@ -1,5 +1,4 @@
-import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
-import { supabase } from '@/lib/supabase';
+import React, { createContext, useContext, useState, useCallback } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import type { Profile } from '@/types/database';
 
@@ -9,7 +8,12 @@ interface AppState {
   selectedServerId: string | null;
   selectedChannelId: string | null;
   showMembersSidebar: boolean;
+  /** Profil de l'utilisateur courant (source: AuthContext, toujours a jour apres une modification). */
   currentUserProfile: Profile | null;
+  refreshProfile: () => Promise<Profile | null>;
+  /** Incremente quand un serveur est renomme / change d'icone (a ecouter pour recharger la liste). */
+  serversVersion: number;
+  notifyServersChanged: () => void;
   // Voice channel state
   activeVoiceChannelId: string | null;
   setActiveVoiceChannel: (id: string | null) => void;
@@ -31,27 +35,15 @@ interface AppState {
 const AppContext = createContext<AppState | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user } = useAuth();
+  const { profile: currentUserProfile, refreshProfile } = useAuth();
+  const [serversVersion, setServersVersion] = useState(0);
+  const notifyServersChanged = useCallback(() => setServersVersion(v => v + 1), []);
   const [selectedServerId, setSelectedServerIdState] = useState<string | null>(null);
   const [selectedChannelId, setSelectedChannelIdState] = useState<string | null>(null);
   const [showMembersSidebar, setShowMembersSidebar] = useState(true);
-  const [currentUserProfile, setCurrentUserProfile] = useState<Profile | null>(null);
   const [activeVoiceChannelId, setActiveVoiceChannelId] = useState<string | null>(null);
   const [appView, setAppViewState] = useState<AppView>('channels');
   const [selectedDMUserId, setSelectedDMUserIdState] = useState<string | null>(null);
-
-  // Fetch user profile when user logs in
-  useEffect(() => {
-    if (!user) { setCurrentUserProfile(null); return; }
-    supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', user.id)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (data) setCurrentUserProfile(data as Profile);
-      });
-  }, [user]);
 
   const setSelectedServer = useCallback((id: string | null) => {
     setSelectedServerIdState(id);
@@ -78,6 +70,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       selectedChannelId,
       showMembersSidebar,
       currentUserProfile,
+      refreshProfile,
+      serversVersion,
+      notifyServersChanged,
       activeVoiceChannelId,
       setActiveVoiceChannel: setActiveVoiceChannelId,
       setSelectedServer,

@@ -1,10 +1,13 @@
-import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useCallback } from 'react';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
 import { getInitials, getAvatarColor } from '@/data/mockData';
 import { toast } from 'sonner';
-import { Users, ArrowRight, AlertCircle } from 'lucide-react';
+import { Users, ArrowRight, LinkIcon, WifiOff, RefreshCw } from 'lucide-react';
+import NexusLogo from '@/components/NexusLogo';
+import { Skeleton } from '@/components/ui/skeleton';
+import { errorMessage } from '@/lib/errors';
 
 interface InviteData {
   server_id: string;
@@ -13,126 +16,144 @@ interface InviteData {
   member_count: number;
 }
 
+type LoadState = 'loading' | 'ready' | 'invalid' | 'error';
+
+const Frame: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div className="relative min-h-screen w-full flex items-center justify-center bg-nexus-darkest px-4 overflow-hidden">
+    <div aria-hidden className="absolute top-1/4 left-1/3 w-96 h-96 rounded-full bg-primary/10 blur-[110px] animate-nexus-float" />
+    <div aria-hidden className="absolute bottom-1/4 right-1/4 w-80 h-80 rounded-full bg-nexus-neon/10 blur-[110px] animate-nexus-float" style={{ animationDelay: '1.5s' }} />
+    <div className="relative z-10 w-full max-w-sm">
+      <div className="flex items-center justify-center gap-2.5 mb-6">
+        <NexusLogo size={32} />
+        <span className="font-display font-bold tracking-[0.2em] text-sm text-foreground">NEXUS</span>
+      </div>
+      <div className="rounded-xl border border-border bg-card/80 backdrop-blur-xl p-8 shadow-2xl nexus-glow-sm text-center">{children}</div>
+    </div>
+  </div>
+);
+
+const ServerBadge: React.FC<{ invite: InviteData }> = ({ invite }) => (
+  <div
+    className="w-20 h-20 rounded-2xl mx-auto flex items-center justify-center text-2xl font-bold text-primary-foreground overflow-hidden ring-1 ring-border nexus-glow-sm"
+    style={{ background: getAvatarColor(invite.server_id) }}
+  >
+    {invite.icon_url ? <img src={invite.icon_url} alt="" className="w-full h-full object-cover" /> : getInitials(invite.name)}
+  </div>
+);
+
+const primaryBtn = 'w-full flex items-center justify-center gap-2 px-6 py-2.5 nexus-gradient text-primary-foreground rounded-lg text-sm font-semibold hover:opacity-90 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed transition-all nexus-glow-sm';
+const secondaryBtn = 'w-full flex items-center justify-center gap-2 px-6 py-2.5 bg-transparent border border-border text-foreground rounded-lg text-sm font-medium hover:bg-nexus-light/30 transition-colors';
+
+function joinErrorMessage(err: unknown): string {
+  const m = errorMessage(err, '').toLowerCase();
+  if (m.includes('invalide') || m.includes('expir') || m.includes('invalid')) return 'This invite is no longer valid.';
+  if (m.includes('authentifi') || m.includes('jwt')) return 'Please log in to accept this invite.';
+  return 'Failed to join the server. Please try again.';
+}
+
 const InvitePage: React.FC = () => {
   const { code } = useParams<{ code: string }>();
-  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
   const navigate = useNavigate();
   const [invite, setInvite] = useState<InviteData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [state, setState] = useState<LoadState>('loading');
   const [joining, setJoining] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [memberCount, setMemberCount] = useState(0);
 
-  useEffect(() => {
-    if (!code) return;
-    (async () => {
-      setLoading(true);
-      const { data, error: err } = await supabase.rpc('get_invite_preview', { p_code: code });
-      const row = (data as InviteData[] | null)?.[0];
-      if (err || !row) {
-        setError('Invite not found, expired, or has reached its maximum number of uses.');
-        setLoading(false);
-        return;
-      }
-      setInvite(row);
-      setMemberCount(Number(row.member_count));
-      setLoading(false);
-    })();
+  const loadInvite = useCallback(async () => {
+    if (!code) { setState('invalid'); return; }
+    setState('loading');
+    const { data, error } = await supabase.rpc('get_invite_preview', { p_code: code });
+    if (error) { setState('error'); return; }
+    const row = (data as InviteData[] | null)?.[0];
+    if (!row) { setState('invalid'); return; }
+    setInvite({ ...row, member_count: Number(row.member_count) });
+    setState('ready');
   }, [code]);
 
+  useEffect(() => { void loadInvite(); }, [loadInvite]);
+
   const handleJoin = async () => {
-    if (!invite || !user || !code) return;
+    if (!invite || !code || joining) return;
     setJoining(true);
-    try {
-      // Verification, insertion du membre et compteur d'utilisations : atomiques cote serveur
-      const { error: joinErr } = await supabase.rpc('join_server_with_invite', { p_code: code });
-      if (joinErr) throw joinErr;
-      toast.success(`Joined ${invite.name}!`);
-      navigate('/channels');
-    } catch {
-      toast.error('Failed to join server');
-    } finally {
-      setJoining(false);
+    // Membership check, insertion and use counter are atomic server-side.
+    const { error } = await supabase.rpc('join_server_with_invite', { p_code: code });
+    setJoining(false);
+    if (error) {
+      const msg = joinErrorMessage(error);
+      toast.error(msg);
+      if (msg.includes('no longer valid')) setState('invalid');
+      return;
     }
+    toast.success(`Welcome to ${invite.name}!`);
+    navigate('/channels');
   };
 
-  if (authLoading || loading) {
+  if (authLoading || state === 'loading') {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-nexus-darkest">
-        <div className="text-muted-foreground animate-pulse">Loading invite...</div>
-      </div>
+      <Frame>
+        <div role="status" aria-label="Loading invite" className="space-y-4 flex flex-col items-center">
+          <Skeleton className="w-20 h-20 rounded-2xl" />
+          <Skeleton className="h-3 w-32" />
+          <Skeleton className="h-6 w-48" />
+          <Skeleton className="h-9 w-full rounded-lg mt-2" />
+        </div>
+      </Frame>
     );
   }
 
-  if (error) {
+  if (state === 'invalid') {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-nexus-darkest">
-        <div className="text-center space-y-4">
-          <AlertCircle className="w-16 h-16 text-destructive/40 mx-auto" />
-          <p className="text-lg font-semibold text-foreground">{error}</p>
-          <button onClick={() => navigate('/channels')} className="px-4 py-2 bg-primary text-primary-foreground rounded-md text-sm hover:bg-primary/90 transition-colors">
-            Go Home
-          </button>
+      <Frame>
+        <div className="w-14 h-14 rounded-full bg-destructive/10 border border-destructive/30 mx-auto flex items-center justify-center mb-4">
+          <LinkIcon className="w-6 h-6 text-destructive" />
         </div>
-      </div>
+        <h1 className="font-display text-xl font-bold text-foreground">Invite invalid or expired</h1>
+        <p className="text-sm text-muted-foreground mt-2 mb-6">
+          This invite link doesn't exist, has expired, or reached its maximum number of uses. Ask for a fresh one.
+        </p>
+        <Link to="/" className={secondaryBtn}>Go to Nexus</Link>
+      </Frame>
     );
   }
 
-  if (!isAuthenticated) {
+  if (state === 'error' || !invite) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-nexus-darkest">
-        <div className="text-center space-y-4 max-w-sm">
-          <div className="w-20 h-20 rounded-full mx-auto flex items-center justify-center text-2xl font-bold text-primary-foreground" style={{ background: getAvatarColor(invite?.server_id ?? '') }}>
-            {invite?.icon_url ? (
-              <img src={invite.icon_url} alt="" className="w-full h-full rounded-full object-cover" />
-            ) : (
-              getInitials(invite?.name ?? '?')
-            )}
-          </div>
-          <p className="text-sm text-muted-foreground">You've been invited to join</p>
-          <h1 className="text-2xl font-bold text-foreground">{invite?.name}</h1>
-          <p className="text-sm text-muted-foreground">Please log in or register to accept this invite.</p>
-          <div className="flex gap-3 justify-center">
-            <button onClick={() => navigate('/login')} className="px-4 py-2 bg-primary text-primary-foreground rounded-md text-sm hover:bg-primary/90 transition-colors">
-              Log In
-            </button>
-            <button onClick={() => navigate('/register')} className="px-4 py-2 bg-nexus-light text-foreground rounded-md text-sm hover:bg-nexus-light/80 transition-colors">
-              Register
-            </button>
-          </div>
+      <Frame>
+        <div className="w-14 h-14 rounded-full bg-nexus-yellow/10 border border-nexus-yellow/30 mx-auto flex items-center justify-center mb-4">
+          <WifiOff className="w-6 h-6 text-nexus-yellow" />
         </div>
-      </div>
+        <h1 className="font-display text-xl font-bold text-foreground">Couldn't load this invite</h1>
+        <p className="text-sm text-muted-foreground mt-2 mb-6">Something went wrong while contacting the server. Check your connection and try again.</p>
+        <button onClick={() => void loadInvite()} className={primaryBtn}><RefreshCw className="w-4 h-4" /> Try again</button>
+      </Frame>
     );
   }
+
+  const here = `/invite/${code}`;
 
   return (
-    <div className="h-screen w-screen flex items-center justify-center bg-nexus-darkest">
-      <div className="text-center space-y-5 max-w-sm">
-        <div className="w-20 h-20 rounded-full mx-auto flex items-center justify-center text-2xl font-bold text-primary-foreground" style={{ background: getAvatarColor(invite?.server_id ?? '') }}>
-          {invite?.icon_url ? (
-            <img src={invite.icon_url} alt="" className="w-full h-full rounded-full object-cover" />
-          ) : (
-            getInitials(invite?.name ?? '?')
-          )}
-        </div>
-        <div>
-          <p className="text-sm text-muted-foreground mb-1">You've been invited to join</p>
-          <h1 className="text-2xl font-bold text-foreground">{invite?.name}</h1>
-        </div>
-        <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
-          <Users className="w-4 h-4" />
-          <span>{memberCount} member{memberCount !== 1 ? 's' : ''}</span>
-        </div>
-        <button
-          onClick={handleJoin}
-          disabled={joining}
-          className="w-full flex items-center justify-center gap-2 px-6 py-3 bg-primary text-primary-foreground rounded-md text-sm font-medium hover:bg-primary/90 disabled:opacity-50 transition-colors"
-        >
-          {joining ? 'Joining…' : 'Accept Invite'}
-          <ArrowRight className="w-4 h-4" />
-        </button>
+    <Frame>
+      <ServerBadge invite={invite} />
+      <p className="text-xs uppercase tracking-wider text-muted-foreground mt-5">You've been invited to join</p>
+      <h1 className="font-display text-2xl font-bold text-foreground mt-1 break-words">{invite.name}</h1>
+      <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground mt-3 mb-6">
+        <Users className="w-4 h-4" />
+        <span>{invite.member_count} member{invite.member_count !== 1 ? 's' : ''}</span>
       </div>
-    </div>
+
+      {isAuthenticated ? (
+        <button onClick={handleJoin} disabled={joining} className={primaryBtn}>
+          {joining ? 'Joining…' : 'Accept invite'}
+          {!joining && <ArrowRight className="w-4 h-4" />}
+        </button>
+      ) : (
+        <div className="space-y-2.5">
+          <p className="text-sm text-muted-foreground mb-3">Log in or create an account to accept this invite.</p>
+          <button onClick={() => navigate('/login', { state: { from: here } })} className={primaryBtn}>Log in</button>
+          <button onClick={() => navigate('/register', { state: { from: here } })} className={secondaryBtn}>Create an account</button>
+        </div>
+      )}
+    </Frame>
   );
 };
 

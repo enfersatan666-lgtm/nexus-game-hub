@@ -1,8 +1,7 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
-  Hash, Volume2, Megaphone, ChevronDown, Plus, Settings, Search, Mic, Headphones,
-  PhoneOff, Users, UserPlus, Trash2, Rocket, Bell, Shield, Edit, EyeOff, FolderPlus,
-  ChevronRight,
+  Hash, Volume2, Megaphone, ChevronDown, Plus, Settings, Search, Mic, MicOff, Headphones,
+  VolumeX, PhoneOff, Users, UserPlus, X,
 } from 'lucide-react';
 import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
@@ -10,43 +9,93 @@ import { useChannels } from '@/hooks/useChannels';
 import { useVoicePresenceCounts, joinVoiceChannel, leaveVoiceChannel } from '@/hooks/useVoicePresence';
 import { getInitials, getAvatarColor } from '@/data/mockData';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import UserProfilePanel from '@/components/UserProfilePanel';
+import { useVoiceControls } from '@/components/JitsiVoicePanel';
 import type { ChannelRow } from '@/types/database';
 
-const ChannelIcon: React.FC<{ type: ChannelRow['type']; className?: string }> = ({ type, className = 'w-4 h-4' }) => {
+type ChannelType = ChannelRow['type'];
+
+const ChannelIcon: React.FC<{ type: ChannelType; className?: string }> = ({ type, className = 'w-4 h-4' }) => {
   if (type === 'voice') return <Volume2 className={className} />;
   if (type === 'announcement') return <Megaphone className={className} />;
   return <Hash className={className} />;
 };
+
+const channelTypes: { type: ChannelType; label: string; hint: string }[] = [
+  { type: 'text', label: 'Text', hint: 'Messages & files' },
+  { type: 'voice', label: 'Voice', hint: 'Talk live' },
+  { type: 'announcement', label: 'Announcement', hint: 'Broadcast news' },
+];
 
 interface ChannelSidebarProps {
   onOpenSettings?: () => void;
   onOpenServerSettings?: () => void;
 }
 
+const SectionHeader: React.FC<{
+  label: string;
+  open: boolean;
+  onToggle: () => void;
+  onAdd: () => void;
+  addLabel: string;
+}> = ({ label, open, onToggle, onAdd, addLabel }) => (
+  <div className="flex items-center gap-1 px-1 py-1 group/section">
+    <button
+      onClick={onToggle}
+      aria-expanded={open}
+      className="flex items-center gap-1 flex-1 min-w-0 nexus-tag hover:!text-foreground transition-colors"
+    >
+      <ChevronDown className={`w-3 h-3 transition-transform duration-200 ${open ? '' : '-rotate-90'}`} />
+      <span className="truncate">{label}</span>
+    </button>
+    <button
+      type="button"
+      onClick={onAdd}
+      aria-label={addLabel}
+      title={addLabel}
+      className="w-5 h-5 rounded-md flex items-center justify-center text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors nexus-press"
+    >
+      <Plus className="w-3.5 h-3.5" />
+    </button>
+  </div>
+);
+
 const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenServerSettings }) => {
-  const { selectedServerId, selectedChannelId, setSelectedChannel, currentUserProfile, toggleMembersSidebar, activeVoiceChannelId, setActiveVoiceChannel } = useApp();
-  const { user: authUser, logout } = useAuth();
+  const { selectedServerId, selectedChannelId, setSelectedChannel, currentUserProfile, activeVoiceChannelId, setActiveVoiceChannel } = useApp();
+  const { user: authUser } = useAuth();
   const { channels, loading, createChannel } = useChannels(selectedServerId);
   const { counts: voiceCounts } = useVoicePresenceCounts(selectedServerId);
+  const { muted, deafened, toggleMute, toggleDeafen } = useVoiceControls();
   const [textOpen, setTextOpen] = useState(true);
   const [voiceOpen, setVoiceOpen] = useState(true);
   const [serverName, setServerName] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [profilePanelOpen, setProfilePanelOpen] = useState(false);
-  const [hideMuted, setHideMuted] = useState(false);
+  const [query, setQuery] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newType, setNewType] = useState<ChannelType>('text');
+  const [newName, setNewName] = useState('');
+  const [creating, setCreating] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // Close dropdown on outside click
+  // Close dropdown on outside click / Escape
   useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setDropdownOpen(false);
-      }
+    if (!dropdownOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) setDropdownOpen(false);
     };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, []);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setDropdownOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [dropdownOpen]);
 
   // Fetch server name
   React.useEffect(() => {
@@ -58,8 +107,10 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
     });
   }, [selectedServerId]);
 
-  const textChannels = channels.filter(c => c.type === 'text' || c.type === 'announcement');
-  const voiceChannels = channels.filter(c => c.type === 'voice');
+  const q = query.trim().toLowerCase();
+  const matches = (c: ChannelRow) => !q || c.name.toLowerCase().includes(q);
+  const textChannels = useMemo(() => channels.filter(c => (c.type === 'text' || c.type === 'announcement') && matches(c)), [channels, q]); // eslint-disable-line react-hooks/exhaustive-deps
+  const voiceChannels = useMemo(() => channels.filter(c => c.type === 'voice' && matches(c)), [channels, q]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const displayName = currentUserProfile?.username ?? authUser?.username ?? 'User';
   const displayEmail = authUser?.email ?? '';
@@ -86,250 +137,281 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
     }
   };
 
-  // Discord-style dropdown menu items
-  const dropdownItems = [
-    {
-      label: 'Boost de serveur',
-      icon: <Rocket className="w-4 h-4 text-pink-400" />,
-      onClick: () => setDropdownOpen(false),
-    },
-    { separator: true },
-    {
-      label: 'Inviter sur le serveur',
-      icon: <UserPlus className="w-4 h-4" />,
-      onClick: () => { setDropdownOpen(false); onOpenServerSettings?.(); },
-    },
-    {
-      label: 'Paramètres du serveur',
-      icon: <Settings className="w-4 h-4" />,
-      onClick: () => { setDropdownOpen(false); onOpenServerSettings?.(); },
-    },
-    {
-      label: 'Créer un salon',
-      icon: <Hash className="w-4 h-4" />,
-      onClick: () => { setDropdownOpen(false); createChannel('new-channel', 'text'); },
-    },
-    {
-      label: 'Créer une catégorie',
-      icon: <FolderPlus className="w-4 h-4" />,
-      onClick: () => setDropdownOpen(false),
-    },
-    { separator: true },
-    {
-      label: 'Notifications du serveur',
-      icon: <Bell className="w-4 h-4" />,
-      suffix: <ChevronRight className="w-3.5 h-3.5 text-muted-foreground" />,
-      onClick: () => setDropdownOpen(false),
-    },
-    {
-      label: 'Paramètres de confidentialité',
-      icon: <Shield className="w-4 h-4" />,
-      suffix: <ChevronRight className="w-3.5 h-3.5 text-muted-foreground" />,
-      onClick: () => setDropdownOpen(false),
-    },
-    { separator: true },
-    {
-      label: 'Modifier le profil du serveur',
-      icon: <Edit className="w-4 h-4" />,
-      suffix: <ChevronRight className="w-3.5 h-3.5 text-muted-foreground" />,
-      onClick: () => setDropdownOpen(false),
-    },
-    {
-      label: 'Masquer les salons muets',
-      icon: <EyeOff className="w-4 h-4" />,
-      toggle: true,
-      toggled: hideMuted,
-      onClick: () => setHideMuted(p => !p),
-    },
+  const openCreate = (type: ChannelType) => {
+    setNewType(type);
+    setNewName('');
+    setCreateOpen(true);
+  };
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newType === 'voice' ? newName.trim() : newName.trim().toLowerCase().replace(/\s+/g, '-');
+    if (!clean || !selectedServerId) return;
+    setCreating(true);
+    try {
+      const ch = await createChannel(clean, newType);
+      if (ch) {
+        if (ch.type !== 'voice') setSelectedChannel(ch.id);
+        setCreateOpen(false);
+      }
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const dropdownItems: { label: string; icon: React.ReactNode; onClick: () => void }[] = [
+    { label: 'Invite people', icon: <UserPlus className="w-4 h-4" />, onClick: () => { setDropdownOpen(false); onOpenServerSettings?.(); } },
+    { label: 'Server settings', icon: <Settings className="w-4 h-4" />, onClick: () => { setDropdownOpen(false); onOpenServerSettings?.(); } },
+    { label: 'Create channel', icon: <Hash className="w-4 h-4" />, onClick: () => { setDropdownOpen(false); openCreate('text'); } },
   ];
+
+  const noResults = !loading && q && textChannels.length === 0 && voiceChannels.length === 0;
 
   return (
     <>
-      <div className="w-60 min-w-[240px] bg-nexus-darker flex flex-col">
+      <aside aria-label="Channels" className="nexus-panel nexus-panel-enter w-64 min-w-[256px] h-full flex flex-col" style={{ animationDelay: '60ms' }}>
         {/* Server header with dropdown */}
-        <div className="relative" ref={dropdownRef}>
+        <div className="relative z-20 nexus-hairline" ref={dropdownRef}>
           <button
             onClick={() => setDropdownOpen(p => !p)}
-            className="w-full h-12 px-4 flex items-center justify-between border-b border-border/50 hover:bg-nexus-light/30 transition-colors"
+            aria-haspopup="menu"
+            aria-expanded={dropdownOpen}
+            className="w-full h-14 px-4 flex items-center justify-between border-b border-border hover:bg-nexus-light/40 transition-colors"
           >
-            <span className="font-semibold text-foreground text-sm truncate">{serverName || 'Select a Server'}</span>
-            <ChevronDown className={`w-4 h-4 text-muted-foreground transition-transform duration-200 ${dropdownOpen ? 'rotate-180' : ''}`} />
+            <span className="font-display font-semibold text-foreground text-[15px] truncate">{serverName || 'Select a server'}</span>
+            <ChevronDown className={`w-4 h-4 text-muted-foreground transition-transform duration-200 ${dropdownOpen ? 'rotate-180 text-primary' : ''}`} />
           </button>
 
           {dropdownOpen && (
-            <div className="absolute top-[52px] left-2 right-2 bg-nexus-darkest border border-border/50 rounded-lg shadow-xl z-30 py-1.5 animate-scale-in">
-              {dropdownItems.map((item, i) => {
-                if ('separator' in item && item.separator) {
-                  return <div key={i} className="h-px bg-border/40 mx-2 my-1" />;
-                }
-                const menuItem = item as { label: string; icon: React.ReactNode; onClick: () => void; suffix?: React.ReactNode; toggle?: boolean; toggled?: boolean };
-                return (
-                  <button
-                    key={i}
-                    onClick={menuItem.onClick}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-1.5 mx-0.5 rounded text-[13px] text-muted-foreground hover:bg-primary hover:text-primary-foreground transition-colors group"
-                  >
-                    <span className="flex-shrink-0">{menuItem.icon}</span>
-                    <span className="flex-1 text-left truncate">{menuItem.label}</span>
-                    {menuItem.suffix && <span className="flex-shrink-0">{menuItem.suffix}</span>}
-                    {menuItem.toggle && (
-                      <div className={`w-7 h-4 rounded-full flex-shrink-0 relative transition-colors ${menuItem.toggled ? 'bg-nexus-green' : 'bg-nexus-light'}`}>
-                        <div className={`w-3 h-3 bg-white rounded-full absolute top-0.5 transition-all ${menuItem.toggled ? 'right-0.5' : 'left-0.5'}`} />
-                      </div>
-                    )}
-                  </button>
-                );
-              })}
+            <div role="menu" className="absolute top-[58px] left-2 right-2 bg-popover border border-border rounded-xl shadow-[0_18px_40px_-12px_hsl(232_60%_2%/0.9),0_0_24px_-8px_hsl(var(--primary)/0.3)] z-30 p-1.5 animate-scale-in origin-top">
+              {dropdownItems.map(item => (
+                <button
+                  key={item.label}
+                  role="menuitem"
+                  onClick={item.onClick}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] text-secondary-foreground hover:bg-primary/12 hover:text-primary transition-colors"
+                >
+                  <span className="flex-shrink-0">{item.icon}</span>
+                  <span className="flex-1 text-left truncate">{item.label}</span>
+                </button>
+              ))}
             </div>
           )}
         </div>
 
         {/* Search */}
-        <div className="px-2 py-2">
-          <div className="flex items-center gap-2 bg-nexus-darkest rounded-md px-2 py-1.5">
-            <Search className="w-3.5 h-3.5 text-muted-foreground" />
-            <span className="text-xs text-muted-foreground">Search</span>
-          </div>
+        <div className="px-3 pt-3 pb-1">
+          <label className="nexus-input nexus-ring-glow flex items-center gap-2 px-2.5 h-9">
+            <Search className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
+            <input
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              placeholder="Search channels"
+              aria-label="Search channels"
+              className="flex-1 min-w-0 bg-transparent text-xs text-foreground placeholder:text-muted-foreground outline-none focus-visible:!outline-none focus-visible:!shadow-none"
+            />
+            {query && (
+              <button type="button" onClick={() => setQuery('')} aria-label="Clear search" className="text-muted-foreground hover:text-foreground">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </label>
         </div>
 
         {/* Channels */}
-        <div className="flex-1 overflow-y-auto px-2 space-y-4">
+        <div className="flex-1 overflow-y-auto px-2 py-2 space-y-4">
           {loading ? (
             <div className="space-y-2 pt-2">
               {Array.from({ length: 5 }).map((_, i) => (
-                <Skeleton key={i} className="h-8 w-full rounded-md" />
+                <Skeleton key={i} className="h-8 w-full rounded-lg" />
               ))}
             </div>
           ) : (
             <>
+              {noResults && <p className="px-3 py-6 text-center text-xs text-muted-foreground">No channel matches “{query}”.</p>}
+
               {/* Text channels */}
-              <div>
-                <button
-                  onClick={() => setTextOpen(p => !p)}
-                  className="flex items-center gap-0.5 w-full px-1 py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground transition-colors"
-                >
-                  <ChevronDown className={`w-3 h-3 transition-transform ${textOpen ? '' : '-rotate-90'}`} />
-                  <span>Text Channels</span>
-                  <button
-                    type="button"
-                    onClick={e => { e.stopPropagation(); createChannel('new-channel', 'text'); }}
-                    className="w-3.5 h-3.5 ml-auto hover:text-foreground"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                </button>
-                {textOpen && textChannels.map(ch => {
-                  const active = ch.id === selectedChannelId;
-                  return (
-                    <button
-                      key={ch.id}
-                      onClick={() => setSelectedChannel(ch.id)}
-                      className={`group w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-sm transition-colors ${active ? 'bg-nexus-light text-foreground' : 'text-muted-foreground hover:bg-nexus-light/30 hover:text-secondary-foreground'}`}
-                    >
-                      <ChannelIcon type={ch.type} className="w-4 h-4 flex-shrink-0" />
-                      <span className="truncate">{ch.name}</span>
-                      <Settings className="w-3.5 h-3.5 ml-auto opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-foreground transition-opacity" />
-                    </button>
-                  );
-                })}
-              </div>
+              {(!q || textChannels.length > 0) && (
+                <div>
+                  <SectionHeader label="Text channels" open={textOpen} onToggle={() => setTextOpen(p => !p)} onAdd={() => openCreate('text')} addLabel="Create text channel" />
+                  {textOpen && textChannels.map(ch => {
+                    const active = ch.id === selectedChannelId;
+                    return (
+                      <button
+                        key={ch.id}
+                        onClick={() => setSelectedChannel(ch.id)}
+                        data-active={active}
+                        aria-current={active ? 'page' : undefined}
+                        className={`nexus-row group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm ${active ? 'font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+                      >
+                        <ChannelIcon type={ch.type} className={`w-4 h-4 flex-shrink-0 ${active ? 'text-primary' : ''}`} />
+                        <span className="truncate">{ch.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {/* Voice channels */}
-              <div>
-                <button
-                  onClick={() => setVoiceOpen(p => !p)}
-                  className="flex items-center gap-0.5 w-full px-1 py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground transition-colors"
-                >
-                  <ChevronDown className={`w-3 h-3 transition-transform ${voiceOpen ? '' : '-rotate-90'}`} />
-                  <span>Voice Channels</span>
-                  <button
-                    type="button"
-                    onClick={e => { e.stopPropagation(); createChannel('New Voice', 'voice'); }}
-                    className="w-3.5 h-3.5 ml-auto hover:text-foreground"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                </button>
-                {voiceOpen && voiceChannels.map(ch => {
-                  const isActive = activeVoiceChannelId === ch.id;
-                  const count = voiceCounts[ch.id] ?? 0;
-                  return (
-                    <button
-                      key={ch.id}
-                      onClick={() => handleJoinVoice(ch)}
-                      className={`group w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-sm transition-colors ${isActive ? 'bg-nexus-green/20 text-nexus-green' : 'text-muted-foreground hover:bg-nexus-light/30 hover:text-secondary-foreground'}`}
-                    >
-                      <ChannelIcon type={ch.type} className="w-4 h-4 flex-shrink-0" />
-                      <span className="truncate flex-1 text-left">{ch.name}</span>
-                      {isActive && <div className="w-2 h-2 rounded-full bg-nexus-green animate-pulse flex-shrink-0" />}
-                      {count > 0 && (
-                        <span className="flex items-center gap-0.5 text-[10px] text-muted-foreground">
-                          <Users className="w-3 h-3" />{count}
+              {(!q || voiceChannels.length > 0) && (
+                <div>
+                  <SectionHeader label="Voice channels" open={voiceOpen} onToggle={() => setVoiceOpen(p => !p)} onAdd={() => openCreate('voice')} addLabel="Create voice channel" />
+                  {voiceOpen && voiceChannels.map(ch => {
+                    const isActive = activeVoiceChannelId === ch.id;
+                    const count = voiceCounts[ch.id] ?? 0;
+                    return (
+                      <button
+                        key={ch.id}
+                        onClick={() => handleJoinVoice(ch)}
+                        data-active={isActive}
+                        className={`nexus-row group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm ${isActive ? 'font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+                      >
+                        <ChannelIcon type={ch.type} className={`w-4 h-4 flex-shrink-0 ${isActive ? 'text-primary' : ''}`} />
+                        <span className="truncate flex-1 text-left">{ch.name}</span>
+                        {isActive && <span className="w-1.5 h-1.5 rounded-full bg-primary animate-nexus-glow-pulse flex-shrink-0" />}
+                        {count > 0 && (
+                          <span className="flex items-center gap-0.5 nexus-mono text-[10px] text-muted-foreground">
+                            <Users className="w-3 h-3" />{count}
+                          </span>
+                        )}
+                        <span className={`nexus-tag !text-[9px] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity ${isActive ? '!text-nexus-red' : '!text-primary'}`}>
+                          {isActive ? 'Leave' : 'Join'}
                         </span>
-                      )}
-                      <span className={`text-[10px] opacity-0 group-hover:opacity-100 transition-opacity ${isActive ? 'text-nexus-red' : 'text-nexus-green'}`}>
-                        {isActive ? 'Leave' : 'Join'}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </>
           )}
         </div>
 
         {/* Voice connected banner */}
         {activeVoiceChannelId && (
-          <div className="mx-2 mb-1 px-2 py-1.5 bg-nexus-green/10 border border-nexus-green/30 rounded-md flex items-center gap-2">
-            <div className="w-2 h-2 rounded-full bg-nexus-green animate-pulse flex-shrink-0" />
-            <span className="text-[11px] text-nexus-green truncate flex-1">Voice Connected</span>
+          <div className="mx-2 mb-2 px-3 py-2 bg-primary/8 border border-primary/30 rounded-xl flex items-center gap-2 nexus-glow-sm animate-nexus-fade-in">
+            <span className="w-2 h-2 rounded-full bg-primary animate-nexus-glow-pulse flex-shrink-0" />
+            <span className="nexus-tag !text-primary truncate flex-1">Voice connected</span>
             <button
               onClick={async () => {
                 if (authUser) await leaveVoiceChannel(authUser.id);
                 setActiveVoiceChannel(null);
               }}
-              className="text-nexus-red hover:text-destructive transition-colors flex-shrink-0"
+              className="text-nexus-red hover:text-destructive transition-colors flex-shrink-0 nexus-press"
               title="Disconnect"
+              aria-label="Disconnect from voice"
             >
-              <PhoneOff className="w-3.5 h-3.5" />
+              <PhoneOff className="w-4 h-4" />
             </button>
           </div>
         )}
 
         {/* User panel */}
-        <div className="h-[52px] bg-nexus-darkest/80 px-2 flex items-center gap-2 border-t border-border/30">
+        <div className="px-2.5 py-2.5 flex items-center gap-2 border-t border-border bg-nexus-darkest/50">
           <button
-            className="relative flex-shrink-0"
+            className="relative flex-shrink-0 rounded-full nexus-press"
             onClick={() => setProfilePanelOpen(true)}
+            aria-label="Open profile"
           >
             {currentUserProfile?.avatar_url ? (
-              <img src={currentUserProfile.avatar_url} alt={displayName} className={`w-8 h-8 rounded-full object-cover cursor-pointer hover:opacity-80 transition-opacity ${activeVoiceChannelId ? 'ring-2 ring-nexus-green ring-offset-1 ring-offset-nexus-darkest' : ''}`} />
+              <img src={currentUserProfile.avatar_url} alt="" className={`w-9 h-9 rounded-full object-cover transition-shadow ${activeVoiceChannelId ? 'ring-2 ring-primary ring-offset-2 ring-offset-nexus-darkest' : ''}`} />
             ) : (
               <div
-                className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-primary-foreground cursor-pointer hover:opacity-80 transition-opacity ${activeVoiceChannelId ? 'ring-2 ring-nexus-green ring-offset-1 ring-offset-nexus-darkest' : ''}`}
+                className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-primary-foreground transition-shadow ${activeVoiceChannelId ? 'ring-2 ring-primary ring-offset-2 ring-offset-nexus-darkest' : ''}`}
                 style={{ background: getAvatarColor(userId) }}
               >
                 {getInitials(displayName)}
               </div>
             )}
-            <div className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-nexus-darkest ${statusColors[status]}`} />
+            <span className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-nexus-darkest ${statusColors[status]}`} />
           </button>
-          <button
-            className="flex-1 min-w-0 text-left"
-            onClick={() => setProfilePanelOpen(true)}
-          >
-            <p className="text-xs font-semibold text-foreground truncate">{displayName}<span className="text-muted-foreground font-normal">#{discriminator}</span></p>
+          <button className="flex-1 min-w-0 text-left" onClick={() => setProfilePanelOpen(true)}>
+            <p className="text-xs font-semibold text-foreground truncate">{displayName}<span className="nexus-mono text-muted-foreground font-normal">#{discriminator}</span></p>
             <p className="text-[10px] text-muted-foreground truncate">{displayEmail}</p>
           </button>
-          <div className="flex items-center gap-1">
-            <button className="p-1 text-muted-foreground hover:text-foreground transition-colors"><Mic className="w-4 h-4" /></button>
-            <button className="p-1 text-muted-foreground hover:text-foreground transition-colors"><Headphones className="w-4 h-4" /></button>
-            <button onClick={onOpenSettings} className="p-1 text-muted-foreground hover:text-foreground transition-colors" title="User Settings">
+          <div className="flex items-center gap-0.5">
+            <button
+              onClick={toggleMute}
+              aria-pressed={muted}
+              aria-label={muted ? 'Unmute microphone' : 'Mute microphone'}
+              title={muted ? 'Unmute' : 'Mute'}
+              className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors nexus-press ${muted ? 'text-destructive bg-destructive/15' : 'text-muted-foreground hover:text-primary hover:bg-primary/10'}`}
+            >
+              {muted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            </button>
+            <button
+              onClick={toggleDeafen}
+              aria-pressed={deafened}
+              aria-label={deafened ? 'Undeafen' : 'Deafen'}
+              title={deafened ? 'Undeafen' : 'Deafen'}
+              className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors nexus-press ${deafened ? 'text-destructive bg-destructive/15' : 'text-muted-foreground hover:text-primary hover:bg-primary/10'}`}
+            >
+              {deafened ? <VolumeX className="w-4 h-4" /> : <Headphones className="w-4 h-4" />}
+            </button>
+            <button
+              onClick={onOpenSettings}
+              aria-label="User settings"
+              title="User settings"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors nexus-press"
+            >
               <Settings className="w-4 h-4" />
             </button>
           </div>
         </div>
-      </div>
+      </aside>
+
+      {/* Create channel dialog */}
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent className="nexus-hairline bg-popover/95 backdrop-blur-xl border-border rounded-2xl max-w-sm shadow-[0_0_60px_-12px_hsl(var(--primary)/0.25)]">
+          <DialogHeader>
+            <DialogTitle className="font-display text-foreground text-lg font-bold">Create channel</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleCreate} className="space-y-4">
+            <div className="space-y-2" role="radiogroup" aria-label="Channel type">
+              <Label className="nexus-tag">Channel type</Label>
+              <div className="grid gap-1.5">
+                {channelTypes.map(t => (
+                  <button
+                    key={t.type}
+                    type="button"
+                    role="radio"
+                    aria-checked={newType === t.type}
+                    onClick={() => setNewType(t.type)}
+                    className={`flex items-center gap-3 px-3 py-2 rounded-xl border text-left transition-all nexus-press ${newType === t.type ? 'border-primary/70 bg-primary/10 nexus-glow-sm' : 'border-border bg-nexus-raised hover:border-nexus-border-strong'}`}
+                  >
+                    <ChannelIcon type={t.type} className={`w-4 h-4 ${newType === t.type ? 'text-primary' : 'text-muted-foreground'}`} />
+                    <span className="flex-1">
+                      <span className="block text-sm font-medium text-foreground">{t.label}</span>
+                      <span className="block text-[11px] text-muted-foreground">{t.hint}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="channel-name" className="nexus-tag">Channel name</Label>
+              <Input
+                id="channel-name"
+                value={newName}
+                onChange={e => setNewName(e.target.value)}
+                placeholder={newType === 'voice' ? 'General' : 'new-channel'}
+                maxLength={60}
+                autoFocus
+                className="nexus-input h-10"
+              />
+            </div>
+            <div className="flex gap-2 pt-1">
+              <Button type="button" variant="ghost" className="flex-1" onClick={() => setCreateOpen(false)}>Cancel</Button>
+              <Button
+                type="submit"
+                disabled={!newName.trim() || creating}
+                className="flex-1 nexus-gradient text-primary-foreground font-semibold hover:nexus-glow nexus-press border-0 hover:opacity-100"
+              >
+                {creating ? 'Creating...' : 'Create channel'}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* User Profile Panel */}
       <UserProfilePanel

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Compass, Users, MessageCircle, Settings } from 'lucide-react';
+import { Plus, Users, PanelLeft } from 'lucide-react';
 import { useApp } from '@/contexts/AppContext';
 import { useServers } from '@/hooks/useServers';
 import { useInitialSetup } from '@/hooks/useInitialSetup';
@@ -14,9 +14,33 @@ import { getInitials, getAvatarColor } from '@/data/mockData';
 
 interface ServerSidebarProps {
   onOpenSettings: () => void;
+  /** Small screens only: toggles the channel drawer. */
+  onToggleChannels?: () => void;
+  channelsOpen?: boolean;
 }
 
-const ServerSidebar: React.FC<ServerSidebarProps> = ({ onOpenSettings }) => {
+/** Shared styles for a rail item (44px squircle). */
+const itemBase =
+  'relative w-11 h-11 flex items-center justify-center overflow-hidden rounded-[14px] border transition-all duration-200 ease-out nexus-press';
+const itemIdle =
+  'bg-nexus-raised border-border text-muted-foreground hover:text-primary hover:border-primary/50 hover:rounded-[18px] hover:shadow-[0_0_14px_hsl(var(--primary)/0.25)]';
+const itemActive =
+  'bg-primary/15 border-primary/70 text-primary rounded-[18px] nexus-glow-sm';
+
+const Pill: React.FC<{ active: boolean }> = ({ active }) => (
+  <span
+    aria-hidden
+    className={`nexus-pill -left-3 ${active ? 'h-8 opacity-100' : 'h-0 opacity-0 group-hover:h-4 group-hover:opacity-70'}`}
+  />
+);
+
+const Badge: React.FC<{ count: number }> = ({ count }) => (
+  <span className="absolute -bottom-0.5 -right-0.5 min-w-4 h-4 px-1 bg-nexus-red rounded-full flex items-center justify-center nexus-mono text-[9px] font-semibold text-white border-2 border-nexus-darkest animate-nexus-pop">
+    {count > 9 ? '9+' : count}
+  </span>
+);
+
+const ServerSidebar: React.FC<ServerSidebarProps> = ({ onOpenSettings, onToggleChannels, channelsOpen }) => {
   const { selectedServerId, setSelectedServer, appView, setAppView, currentUserProfile } = useApp();
   const { user } = useAuth();
   const { servers, loading, createServer } = useServers();
@@ -29,27 +53,24 @@ const ServerSidebar: React.FC<ServerSidebarProps> = ({ onOpenSettings }) => {
   const friendPendingCount = pendingRequests.incoming.length;
 
   return (
-    <div className="w-[72px] min-w-[72px] bg-nexus-darkest flex flex-col items-center py-3 gap-2 overflow-y-auto">
+    <nav
+      aria-label="Servers"
+      className="nexus-panel nexus-panel-enter w-[68px] min-w-[68px] flex flex-col items-center py-3 gap-2.5 !overflow-visible"
+    >
       {/* Home / DMs */}
       <Tooltip>
         <TooltipTrigger asChild>
           <button
             onClick={() => setAppView('dms')}
-            className={`group relative mb-0 transition-all duration-200 ${appView === 'dms' ? 'rounded-2xl' : 'rounded-[24px] hover:rounded-2xl'}`}
+            aria-label="Direct Messages"
+            aria-current={appView === 'dms' ? 'page' : undefined}
+            className="group relative rounded-[14px] nexus-press"
           >
-            <div className={`absolute -left-3 top-1/2 -translate-y-1/2 w-1 rounded-r-full bg-foreground transition-all duration-200 ${appView === 'dms' ? 'h-10' : 'h-0 group-hover:h-5'}`} />
-            <div className={`w-12 h-12 flex items-center justify-center transition-all duration-200 ${
-              appView === 'dms'
-                ? 'rounded-2xl bg-primary text-primary-foreground nexus-glow-sm'
-                : 'rounded-[24px] bg-nexus-darker text-muted-foreground hover:rounded-2xl hover:bg-primary hover:text-primary-foreground'
-            }`}>
-              <NexusLogo size={30} />
-              {dmUnread > 0 && (
-                <div className="absolute -bottom-1 -right-1 w-4 h-4 bg-nexus-red rounded-full flex items-center justify-center text-[9px] font-bold text-white border border-nexus-darkest">
-                  {dmUnread > 9 ? '9+' : dmUnread}
-                </div>
-              )}
+            <Pill active={appView === 'dms'} />
+            <div className={`transition-all duration-200 rounded-[14px] ${appView === 'dms' ? 'nexus-glow' : 'opacity-80 group-hover:opacity-100 group-hover:nexus-glow-sm'}`}>
+              <NexusLogo size={44} />
             </div>
+            {dmUnread > 0 && <Badge count={dmUnread} />}
           </button>
         </TooltipTrigger>
         <TooltipContent side="right">Direct Messages</TooltipContent>
@@ -60,122 +81,117 @@ const ServerSidebar: React.FC<ServerSidebarProps> = ({ onOpenSettings }) => {
         <TooltipTrigger asChild>
           <button
             onClick={() => setAppView('friends')}
-            className="group relative"
+            aria-label="Friends"
+            aria-current={appView === 'friends' ? 'page' : undefined}
+            className="group relative rounded-[14px]"
           >
-            <div className={`absolute -left-3 top-1/2 -translate-y-1/2 w-1 rounded-r-full bg-foreground transition-all duration-200 ${appView === 'friends' ? 'h-10' : 'h-0 group-hover:h-5'}`} />
-            <div className={`w-12 h-12 flex items-center justify-center transition-all duration-200 ${
-              appView === 'friends'
-                ? 'rounded-2xl bg-primary text-primary-foreground nexus-glow-sm'
-                : 'rounded-[24px] bg-nexus-darker text-muted-foreground hover:rounded-2xl hover:bg-primary hover:text-primary-foreground'
-            }`}>
+            <Pill active={appView === 'friends'} />
+            <div className={`${itemBase} ${appView === 'friends' ? itemActive : itemIdle}`}>
               <Users className="w-5 h-5" />
-              {friendPendingCount > 0 && (
-                <div className="absolute -bottom-1 -right-1 w-4 h-4 bg-nexus-red rounded-full flex items-center justify-center text-[9px] font-bold text-white border border-nexus-darkest">
-                  {friendPendingCount}
-                </div>
-              )}
             </div>
+            {friendPendingCount > 0 && <Badge count={friendPendingCount} />}
           </button>
         </TooltipTrigger>
         <TooltipContent side="right">Friends</TooltipContent>
       </Tooltip>
 
-      <div className="w-8 h-0.5 rounded-full bg-border mb-1" />
+      <div className="w-6 h-px bg-gradient-to-r from-transparent via-border to-transparent my-0.5" />
 
       {/* Server icons */}
-      {loading ? (
-        Array.from({ length: 3 }).map((_, i) => (
-          <Skeleton key={i} className="w-12 h-12 rounded-[24px]" />
-        ))
-      ) : (
-        servers.map(server => {
-          const isActive = appView === 'channels' && selectedServerId === server.id;
-          return (
-            <Tooltip key={server.id}>
-              <TooltipTrigger asChild>
-                <button
-                  onClick={() => setSelectedServer(server.id)}
-                  className="relative group"
-                >
-                  <div className={`absolute -left-3 top-1/2 -translate-y-1/2 w-1 rounded-r-full bg-foreground transition-all duration-200 ${isActive ? 'h-10' : 'h-0 group-hover:h-5'}`} />
-                  {server.icon_url ? (
-                    <img
-                      src={server.icon_url}
-                      alt={server.name}
-                      className={`w-12 h-12 object-cover transition-all duration-200 ${isActive ? 'rounded-2xl nexus-glow-sm' : 'rounded-[24px] hover:rounded-2xl'}`}
-                    />
-                  ) : (
-                    <div
-                      className={`w-12 h-12 flex items-center justify-center font-bold text-lg transition-all duration-200 ${isActive ? 'rounded-2xl bg-primary text-primary-foreground nexus-glow-sm' : 'rounded-[24px] bg-nexus-darker text-muted-foreground hover:rounded-2xl hover:bg-primary hover:text-primary-foreground'}`}
-                    >
-                      {getInitials(server.name)}
-                    </div>
-                  )}
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="right">{server.name}</TooltipContent>
-            </Tooltip>
-          );
-        })
-      )}
-
-      <div className="w-8 h-0.5 rounded-full bg-border my-1" />
+      <div className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-visible flex flex-col items-center gap-2.5 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {loading ? (
+          Array.from({ length: 3 }).map((_, i) => (
+            <Skeleton key={i} className="w-11 h-11 rounded-[14px] flex-shrink-0" />
+          ))
+        ) : (
+          servers.map((server, idx) => {
+            const isActive = appView === 'channels' && selectedServerId === server.id;
+            return (
+              <Tooltip key={server.id}>
+                <TooltipTrigger asChild>
+                  <button
+                    onClick={() => setSelectedServer(server.id)}
+                    aria-label={server.name}
+                    aria-current={isActive ? 'page' : undefined}
+                    className="relative group flex-shrink-0 rounded-[14px] animate-nexus-pop"
+                    style={{ animationDelay: `${Math.min(idx, 8) * 40}ms`, animationFillMode: 'backwards' }}
+                  >
+                    <Pill active={isActive} />
+                    {server.icon_url ? (
+                      <img
+                        src={server.icon_url}
+                        alt=""
+                        className={`w-11 h-11 object-cover border transition-all duration-200 nexus-press ${isActive ? 'rounded-[18px] border-primary/70 nexus-glow-sm' : 'rounded-[14px] border-border group-hover:rounded-[18px] group-hover:border-primary/50'}`}
+                      />
+                    ) : (
+                      <div className={`${itemBase} font-display font-semibold text-sm ${isActive ? itemActive : itemIdle}`}>
+                        {getInitials(server.name)}
+                      </div>
+                    )}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="right">{server.name}</TooltipContent>
+              </Tooltip>
+            );
+          })
+        )}
+      </div>
 
       {/* Add server */}
       <Tooltip>
         <TooltipTrigger asChild>
           <button
             onClick={() => setShowCreate(true)}
-            className="w-12 h-12 rounded-[24px] bg-nexus-darker flex items-center justify-center text-nexus-green hover:rounded-2xl hover:bg-nexus-green hover:text-primary-foreground transition-all duration-200"
+            aria-label="Add a server"
+            className={`${itemBase} border-dashed border-border/80 bg-transparent text-primary/80 hover:text-primary hover:border-primary hover:border-solid hover:bg-primary/10 hover:rounded-[18px] hover:shadow-[0_0_14px_hsl(var(--primary)/0.25)] flex-shrink-0`}
           >
             <Plus className="w-5 h-5" />
           </button>
         </TooltipTrigger>
-        <TooltipContent side="right">Add a Server</TooltipContent>
+        <TooltipContent side="right">Add a server</TooltipContent>
       </Tooltip>
 
+      {/* Small screens: channel drawer toggle */}
+      {onToggleChannels && appView === 'channels' && (
+        <button
+          onClick={onToggleChannels}
+          aria-label="Toggle channels"
+          aria-pressed={channelsOpen}
+          className={`lg:hidden ${itemBase} ${channelsOpen ? itemActive : itemIdle} flex-shrink-0`}
+        >
+          <PanelLeft className="w-5 h-5" />
+        </button>
+      )}
+
+      {/* User avatar -> settings */}
       <Tooltip>
         <TooltipTrigger asChild>
-          <button className="w-12 h-12 rounded-[24px] bg-nexus-darker flex items-center justify-center text-nexus-green hover:rounded-2xl hover:bg-nexus-green hover:text-primary-foreground transition-all duration-200">
-            <Compass className="w-5 h-5" />
+          <button
+            onClick={onOpenSettings}
+            aria-label="User settings"
+            className="relative w-11 h-11 rounded-full overflow-hidden border border-border hover:border-nexus-violet/70 hover:shadow-[0_0_14px_hsl(var(--nexus-violet)/0.35)] transition-all duration-200 nexus-press flex-shrink-0"
+          >
+            {currentUserProfile?.avatar_url ? (
+              <img src={currentUserProfile.avatar_url} alt="" className="w-full h-full object-cover" />
+            ) : (
+              <div
+                className="w-full h-full flex items-center justify-center text-sm font-bold text-primary-foreground"
+                style={{ background: getAvatarColor(user?.id ?? '') }}
+              >
+                {getInitials(currentUserProfile?.username ?? user?.username ?? '?')}
+              </div>
+            )}
           </button>
         </TooltipTrigger>
-        <TooltipContent side="right">Explore Servers</TooltipContent>
+        <TooltipContent side="right">User settings</TooltipContent>
       </Tooltip>
-
-      {/* Spacer */}
-      <div className="flex-1" />
-
-      {/* User avatar + settings button at bottom */}
-      <div className="flex flex-col items-center gap-2 mt-auto">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              onClick={onOpenSettings}
-              className="w-12 h-12 rounded-[24px] bg-nexus-darker flex items-center justify-center text-muted-foreground hover:rounded-2xl hover:bg-nexus-light/30 hover:text-foreground transition-all duration-200 overflow-hidden"
-            >
-              {currentUserProfile?.avatar_url ? (
-                <img src={currentUserProfile.avatar_url} alt="me" className="w-full h-full object-cover" />
-              ) : (
-                <div
-                  className="w-full h-full rounded-[24px] flex items-center justify-center text-sm font-bold text-primary-foreground"
-                  style={{ background: getAvatarColor(user?.id ?? '') }}
-                >
-                  {getInitials(currentUserProfile?.username ?? user?.username ?? '?')}
-                </div>
-              )}
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="right">User Settings</TooltipContent>
-        </Tooltip>
-      </div>
 
       <CreateServerModal
         open={showCreate}
         onClose={() => setShowCreate(false)}
         createServer={createServer}
       />
-    </div>
+    </nav>
   );
 };
 

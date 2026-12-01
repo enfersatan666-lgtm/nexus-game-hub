@@ -4,14 +4,14 @@ import { useAuth } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
 import type { MemberWithProfile, MemberRole } from '@/types/database';
 
-// ── Rôles & permissions ──────────────────────────────────────────────────────
+// ── Roles & permissions ──────────────────────────────────────────────────────
 export const ROLE_RANK: Record<MemberRole, number> = { owner: 3, admin: 2, moderator: 1, member: 0 };
 
 export const ROLE_LABELS: Record<MemberRole, string> = {
-  owner: 'Propriétaire',
+  owner: 'Owner',
   admin: 'Admin',
-  moderator: 'Modérateur',
-  member: 'Membre',
+  moderator: 'Moderator',
+  member: 'Member',
 };
 
 export const ROLE_BADGE_CLASSES: Record<MemberRole, string> = {
@@ -28,31 +28,31 @@ export const ROLE_TEXT_CLASSES: Record<MemberRole, string> = {
   member: 'text-foreground',
 };
 
-/** Rôles attribuables par l'interface (owner n'est jamais attribuable). */
+/** Roles assignable from the UI (owner is never assignable). */
 export const ASSIGNABLE_ROLES: Exclude<MemberRole, 'owner'>[] = ['admin', 'moderator', 'member'];
 
-/** Staff = modérateur ou plus (peut supprimer les messages d'autrui). */
+/** Staff = moderator or above (can delete other people's messages). */
 export const isStaff = (role: MemberRole | null | undefined): boolean =>
   !!role && ROLE_RANK[role] >= ROLE_RANK.moderator;
 
-/** owner > admin > moderator > member ; l'owner n'est jamais modifiable ; on ne se gère pas soi-même. */
+/** owner > admin > moderator > member; the owner is never manageable. */
 export function canManage(actorRole: MemberRole | null | undefined, targetRole: MemberRole): boolean {
   if (!actorRole || targetRole === 'owner') return false;
   return ROLE_RANK[actorRole] > ROLE_RANK[targetRole];
 }
 
-/** Changer un rôle : admin+ uniquement, sur un rôle strictement inférieur. */
+/** Change a role: admin+ only, on a strictly lower role. */
 export function canChangeRole(actorRole: MemberRole | null | undefined, targetRole: MemberRole): boolean {
   return !!actorRole && ROLE_RANK[actorRole] >= ROLE_RANK.admin && canManage(actorRole, targetRole);
 }
 
-/** Rôles que l'acteur peut attribuer (strictement inférieurs au sien, hors owner). */
+/** Roles the actor can assign (strictly below their own, excluding owner). */
 export function assignableRoles(actorRole: MemberRole | null | undefined): Exclude<MemberRole, 'owner'>[] {
   if (!actorRole) return [];
   return ASSIGNABLE_ROLES.filter(r => ROLE_RANK[r] < ROLE_RANK[actorRole]);
 }
 
-/** Expulser : modérateur+ ; un modérateur ne peut expulser que des membres. */
+/** Kick: moderator+; a moderator can only kick plain members. */
 export function canKick(actorRole: MemberRole | null | undefined, targetRole: MemberRole): boolean {
   return isStaff(actorRole) && canManage(actorRole, targetRole);
 }
@@ -69,7 +69,7 @@ export function useMembers(serverId: string | null) {
       .from('server_members')
       .select('id, server_id, user_id, role, joined_at, profiles:user_id(username, discriminator, avatar_url, status)')
       .eq('server_id', serverId);
-    if (error) { toast.error('Impossible de charger les membres'); return; }
+    if (error) { toast.error('Failed to load members'); return; }
     setMembers((data ?? []) as unknown as MemberWithProfile[]);
   }, [serverId]);
 
@@ -103,7 +103,7 @@ export function useMembers(serverId: string | null) {
     const target = members.find(m => m.id === memberId);
     if (!target || target.user_id === user?.id || role === 'owner' || !canChangeRole(myRole, target.role)
         || !assignableRoles(myRole).includes(role)) {
-      toast.error('Action non autorisée');
+      toast.error('Action not allowed');
       return false;
     }
     const previous = members;
@@ -111,17 +111,17 @@ export function useMembers(serverId: string | null) {
     const { error } = await supabase.from('server_members').update({ role }).eq('id', memberId);
     if (error) {
       setMembers(previous);
-      toast.error('Échec du changement de rôle');
+      toast.error('Failed to change role');
       return false;
     }
-    toast.success(`Rôle mis à jour : ${ROLE_LABELS[role]}`);
+    toast.success(`Role updated: ${ROLE_LABELS[role]}`);
     return true;
   }, [members, myRole, user?.id]);
 
   const kickMember = useCallback(async (memberId: string) => {
     const target = members.find(m => m.id === memberId);
     if (!target || target.user_id === user?.id || !canKick(myRole, target.role)) {
-      toast.error('Action non autorisée');
+      toast.error('Action not allowed');
       return false;
     }
     const previous = members;
@@ -129,10 +129,10 @@ export function useMembers(serverId: string | null) {
     const { error } = await supabase.from('server_members').delete().eq('id', memberId);
     if (error) {
       setMembers(previous);
-      toast.error("Échec de l'expulsion");
+      toast.error('Failed to kick member');
       return false;
     }
-    toast.success('Membre expulsé');
+    toast.success('Member kicked');
     return true;
   }, [members, myRole, user?.id]);
 

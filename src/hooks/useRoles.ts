@@ -244,3 +244,5 @@ export function useRoles(serverId: string | null) {
     overwritesFor, saveOverwrite,
   };
 }
+
+export type RolesApi = ReturnType<typeof useRoles>;

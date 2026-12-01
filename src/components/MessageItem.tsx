@@ -1,11 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { format } from 'date-fns';
-import { Copy, Link2, MoreHorizontal, Pencil, RotateCw, Trash2, AlertCircle } from 'lucide-react';
+import { Copy, Link2, MoreHorizontal, Pencil, Pin, PinOff, RotateCw, SmilePlus, Trash2, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { getInitials, getAvatarColor } from '@/data/mockData';
 import { renderMarkdown } from '@/lib/markdown';
 import { trimMessageContent } from '@/lib/messageGrouping';
 import { MAX_MESSAGE_LENGTH, type LocalMessage } from '@/hooks/useMessages';
+import type { CustomEmoji, EmojiMap, ReactionGroup } from '@/lib/emoji';
+import { EmojiPickerPopover, selectionToReaction } from '@/components/emoji/EmojiPicker';
+import { ReactionChips } from '@/components/emoji/ReactionChips';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -25,6 +28,18 @@ export function buildMessageLink(channelId: string, messageId: string): string {
   return `${origin}/channels?channel=${encodeURIComponent(channelId)}#message-${messageId}`;
 }
 
+/** Channel-level data and callbacks shared by every message (memoized by the parent). */
+export interface MessageExtras {
+  customEmojis: CustomEmoji[];
+  emojiMap: EmojiMap;
+  emojiById: ReadonlyMap<string, CustomEmoji>;
+  canReact: boolean;
+  canPin: boolean;
+  onToggleReaction: (messageId: string, emoji: string) => void;
+  onPin: (messageId: string) => void;
+  onUnpin: (messageId: string) => void;
+}
+
 interface Props {
   message: LocalMessage;
   /** Continuation of the previous message (same author, < 5 min): no avatar / header. */
@@ -39,6 +54,11 @@ interface Props {
   onRequestDelete: (message: LocalMessage) => void;
   onRetry: (id: string) => void;
   onDiscard: (id: string) => void;
+  reactions: ReactionGroup[];
+  pinned: boolean;
+  extras: MessageExtras;
+  /** Role colour of the author (undefined = default colour). */
+  getNameColor?: (userId: string) => string | undefined;
 }
 
 const iconBtn =
@@ -46,8 +66,9 @@ const iconBtn =
 
 const MessageItem: React.FC<Props> = ({
   message, grouped, currentUserId, canModerate, highlight, flash,
-  onEdit, onRequestDelete, onRetry, onDiscard,
+  onEdit, onRequestDelete, onRetry, onDiscard, reactions, pinned, extras, getNameColor,
 }) => {
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editVal, setEditVal] = useState(message.content);
   const [saving, setSaving] = useState(false);
@@ -60,6 +81,7 @@ const MessageItem: React.FC<Props> = ({
   const local = message.status === 'sending' || message.status === 'failed' || message.id.startsWith('temp_');
   const canEdit = isOwn && !local;
   const canDelete = (isOwn || canModerate) && !local;
+  const nameColor = getNameColor?.(message.user_id);
   const created = new Date(message.created_at);
   const content = trimMessageContent(message.content);
 
@@ -103,6 +125,7 @@ const MessageItem: React.FC<Props> = ({
       data-grouped={grouped}
       className={[
         'group relative flex gap-3 px-4 transition-colors',
+        pinned ? 'border-l-2 border-nexus-yellow/60 bg-nexus-yellow/[0.04]' : '',
         grouped ? 'pt-px pb-px' : 'pt-3 pb-px',
         editing ? 'bg-nexus-light/30' : 'hover:bg-nexus-light/20',
         flash ? 'bg-primary/10 ring-1 ring-primary/40' : '',
@@ -134,10 +157,21 @@ const MessageItem: React.FC<Props> = ({
       <div className="flex-1 min-w-0">
         {!grouped && (
           <div className="flex items-baseline gap-2 leading-[22px]">
-            <span className={`font-semibold text-sm ${isOwn ? 'text-primary' : 'text-foreground'}`}>{username}</span>
+            <span
+              className={`font-semibold text-sm ${nameColor ? '' : isOwn ? 'text-primary' : 'text-foreground'}`}
+              style={nameColor ? { color: nameColor } : undefined}
+            >
+              {username}
+            </span>
             <time dateTime={message.created_at} title={format(created, 'PPpp')} className="text-[11px] text-muted-foreground">
               {format(created, 'h:mm a')}
             </time>
+          </div>
+        )}
+
+        {pinned && (
+          <div className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-nexus-yellow" title="This message is pinned">
+            <Pin className="h-3 w-3" aria-hidden="true" /> Pinned
           </div>
         )}
 
@@ -165,9 +199,19 @@ const MessageItem: React.FC<Props> = ({
           </div>
         ) : (
           <div className="text-sm leading-[22px] text-foreground/90 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-            {renderMarkdown(content, { highlight })}
+            {renderMarkdown(content, { highlight, emojis: extras.emojiMap })}
             {message.edited && <span className="ml-1 text-[10px] text-muted-foreground select-none">(edited)</span>}
           </div>
+        )}
+
+        {!local && !editing && (reactions.length > 0) && (
+          <ReactionChips
+            groups={reactions}
+            customEmojis={extras.customEmojis}
+            emojiById={extras.emojiById}
+            canReact={extras.canReact}
+            onToggle={emoji => extras.onToggleReaction(message.id, emoji)}
+          />
         )}
 
         {message.status === 'failed' && (
@@ -190,9 +234,23 @@ const MessageItem: React.FC<Props> = ({
           className={[
             'absolute -top-3 right-4 z-10 flex items-center gap-0.5 rounded-md border border-border bg-card p-0.5 shadow-lg',
             'opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100',
-            menuOpen ? 'opacity-100' : '',
+            menuOpen || pickerOpen ? 'opacity-100' : '',
           ].join(' ')}
         >
+          {extras.canReact && (
+            <EmojiPickerPopover
+              customEmojis={extras.customEmojis}
+              open={pickerOpen}
+              onOpenChange={setPickerOpen}
+              side="left"
+              align="start"
+              onSelect={sel => extras.onToggleReaction(message.id, selectionToReaction(sel))}
+            >
+              <button type="button" className={iconBtn} title="Add reaction" aria-label="Add reaction">
+                <SmilePlus className="w-3.5 h-3.5" />
+              </button>
+            </EmojiPickerPopover>
+          )}
           {canEdit && (
             <button type="button" onClick={startEdit} className={iconBtn} title="Edit message" aria-label="Edit message">
               <Pencil className="w-3.5 h-3.5" />
@@ -222,6 +280,13 @@ const MessageItem: React.FC<Props> = ({
               <DropdownMenuItem onSelect={() => void copyToClipboard(buildMessageLink(message.channel_id, message.id), 'Message link copied')}>
                 <Link2 className="mr-2 h-4 w-4" /> Copy message link
               </DropdownMenuItem>
+              {extras.canPin && (
+                <DropdownMenuItem onSelect={() => (pinned ? extras.onUnpin(message.id) : extras.onPin(message.id))}>
+                  {pinned
+                    ? <><PinOff className="mr-2 h-4 w-4" /> Unpin message</>
+                    : <><Pin className="mr-2 h-4 w-4" /> Pin message</>}
+                </DropdownMenuItem>
+              )}
               {(canEdit || canDelete) && <DropdownMenuSeparator />}
               {canEdit && (
                 <DropdownMenuItem onSelect={startEdit}>

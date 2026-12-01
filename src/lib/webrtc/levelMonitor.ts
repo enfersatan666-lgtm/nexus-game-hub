@@ -3,7 +3,6 @@ import { SpeakingDetector, rmsFromByteSamples } from './speaking';
 export interface AnalyserLike {
   fftSize: number;
   smoothingTimeConstant: number;
-  readonly fftSize_?: never;
   getByteTimeDomainData(array: Uint8Array<ArrayBuffer>): void;
 }
 

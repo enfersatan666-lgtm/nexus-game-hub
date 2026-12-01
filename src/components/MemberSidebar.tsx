@@ -10,6 +10,9 @@ import {
   ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem,
   ContextMenuSeparator, ContextMenuSub, ContextMenuSubTrigger, ContextMenuSubContent,
 } from '@/components/ui/context-menu';
+import { useRoles, type RolesApi } from '@/hooks/useRoles';
+import { MemberRolesSubmenu, hasAssignableRoles } from '@/components/roles/MemberRolesControls';
+import { buildMemberColorMap, highestHoistedRole, isHexColor } from '@/lib/permissionCompute';
 import type { MemberWithProfile, MemberRole } from '@/types/database';
 
 const statusColors: Record<string, string> = {
@@ -30,11 +33,13 @@ interface RowProps {
   member: MemberWithProfile;
   myRole: MemberRole | null;
   isSelf: boolean;
+  rolesApi: RolesApi;
+  nameColor?: string;
   onChangeRole: (memberId: string, role: MemberRole) => void;
   onKick: (memberId: string) => void;
 }
 
-const MemberRow: React.FC<RowProps> = ({ member, myRole, isSelf, onChangeRole, onKick }) => {
+const MemberRow: React.FC<RowProps> = ({ member, myRole, isSelf, rolesApi, nameColor, onChangeRole, onKick }) => {
   const p = member.profiles;
   const username = p?.username ?? 'Unknown';
   const status = p?.status ?? 'offline';
@@ -42,7 +47,8 @@ const MemberRow: React.FC<RowProps> = ({ member, myRole, isSelf, onChangeRole, o
   const roleChoices = !isSelf && canChangeRole(myRole, member.role)
     ? assignableRoles(myRole).filter(r => r !== member.role) : [];
   const kickAllowed = !isSelf && canKick(myRole, member.role);
-  const hasMenu = roleChoices.length > 0 || kickAllowed;
+  const rolesAllowed = hasAssignableRoles(rolesApi);
+  const hasMenu = roleChoices.length > 0 || kickAllowed || rolesAllowed;
 
   const row = (
     <div
@@ -63,7 +69,12 @@ const MemberRow: React.FC<RowProps> = ({ member, myRole, isSelf, onChangeRole, o
         <div className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-nexus-darker ${statusColors[status] ?? 'bg-muted-foreground'}`} />
       </div>
       <div className="flex-1 min-w-0 text-left">
-        <p className={`text-sm font-medium truncate ${ROLE_TEXT_CLASSES[member.role]}`}>{username}</p>
+        <p
+          className={`text-sm font-medium truncate ${nameColor ? '' : ROLE_TEXT_CLASSES[member.role]}`}
+          style={nameColor ? { color: nameColor } : undefined}
+        >
+          {username}
+        </p>
       </div>
       {member.role !== 'member' && (
         <span className={`text-[9px] uppercase font-semibold px-1.5 py-0.5 rounded ${ROLE_BADGE_CLASSES[member.role]}`}>
@@ -79,9 +90,10 @@ const MemberRow: React.FC<RowProps> = ({ member, myRole, isSelf, onChangeRole, o
     <ContextMenu>
       <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
       <ContextMenuContent className="w-48 bg-nexus-darkest border-border/50">
+        {rolesAllowed && <MemberRolesSubmenu api={rolesApi} userId={member.user_id} />}
         {roleChoices.length > 0 && (
           <ContextMenuSub>
-            <ContextMenuSubTrigger>Change role</ContextMenuSubTrigger>
+            <ContextMenuSubTrigger>Base role</ContextMenuSubTrigger>
             <ContextMenuSubContent className="bg-nexus-darkest border-border/50">
               {roleChoices.map(r => (
                 <ContextMenuItem key={r} onSelect={() => onChangeRole(member.id, r)}>
@@ -91,7 +103,7 @@ const MemberRow: React.FC<RowProps> = ({ member, myRole, isSelf, onChangeRole, o
             </ContextMenuSubContent>
           </ContextMenuSub>
         )}
-        {roleChoices.length > 0 && kickAllowed && <ContextMenuSeparator />}
+        {(roleChoices.length > 0 || rolesAllowed) && kickAllowed && <ContextMenuSeparator />}
         {kickAllowed && (
           <ContextMenuItem className="text-destructive focus:text-destructive" onSelect={() => onKick(member.id)}>
             Kick {username}
@@ -107,12 +119,33 @@ const MemberSidebar: React.FC = () => {
   const { user } = useAuth();
   const { members, loading, myRole, changeRole, kickMember } = useMembers(showMembersSidebar ? selectedServerId : null);
 
+  const rolesApi = useRoles(showMembersSidebar ? selectedServerId : null);
+  const colors = useMemo(
+    () => buildMemberColorMap(rolesApi.roles, rolesApi.memberRoles),
+    [rolesApi.roles, rolesApi.memberRoles],
+  );
+
+  // Sections: one per hoisted role (highest position first), then the legacy base-role groups for everyone else.
   const grouped = useMemo(() => {
     const byName = (a: MemberWithProfile, b: MemberWithProfile) =>
       (a.profiles?.username ?? '').localeCompare(b.profiles?.username ?? '');
-    return GROUPS.map(g => ({ ...g, items: members.filter(m => m.role === g.role).sort(byName) }))
-      .filter(g => g.items.length > 0);
-  }, [members]);
+    const hoistedOf = new Map<string, string>(); // userId -> role id
+    for (const m of members) {
+      const r = highestHoistedRole(rolesApi.roles, rolesApi.roleIdsOf(m.user_id));
+      if (r) hoistedOf.set(m.user_id, r.id);
+    }
+    const sections: { key: string; label: string; color?: string | null; items: MemberWithProfile[] }[] = [];
+    for (const r of rolesApi.customRoles.filter(x => x.hoist)) {
+      const items = members.filter(m => hoistedOf.get(m.user_id) === r.id).sort(byName);
+      if (items.length > 0) sections.push({ key: `role:${r.id}`, label: r.name, color: r.color, items });
+    }
+    const rest = members.filter(m => !hoistedOf.has(m.user_id));
+    for (const g of GROUPS) {
+      const items = rest.filter(m => m.role === g.role).sort(byName);
+      if (items.length > 0) sections.push({ key: g.role, label: g.label, items });
+    }
+    return sections;
+  }, [members, rolesApi.roles, rolesApi.customRoles, rolesApi.roleIdsOf]);
 
   if (!showMembersSidebar) return null;
 
@@ -126,8 +159,11 @@ const MemberSidebar: React.FC = () => {
       )}
 
       {grouped.map(g => (
-        <div key={g.role} className="mb-4">
-          <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground px-4 mb-1">
+        <div key={g.key} className="mb-4">
+          <h3
+            className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground px-4 mb-1 truncate"
+            style={isHexColor(g.color) ? { color: g.color } : undefined}
+          >
             {g.label} — {g.items.length}
           </h3>
           {g.items.map(m => (
@@ -136,6 +172,8 @@ const MemberSidebar: React.FC = () => {
               member={m}
               myRole={myRole}
               isSelf={m.user_id === user?.id}
+              rolesApi={rolesApi}
+              nameColor={colors.get(m.user_id)}
               onChangeRole={changeRole}
               onKick={kickMember}
             />

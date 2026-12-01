@@ -73,3 +73,64 @@ export interface MessageRow {
 export interface MessageWithProfile extends MessageRow {
   profiles: Pick<Profile, 'username' | 'discriminator' | 'avatar_url' | 'status'> | null;
 }
+
+/* ------------------------------------------------------------------ */
+/* Migration 0003 : roles, permissions, epingles, reactions, emojis    */
+/* Les colonnes bigint (permissions, allow, deny) arrivent en number.  */
+/* ------------------------------------------------------------------ */
+
+export interface ServerRole {
+  id: string;
+  server_id: string;
+  name: string;
+  color: string | null; // '#rrggbb'
+  position: number; // higher = more power; the default role is 0
+  permissions: number; // bitfield, see src/lib/permissionBits.ts
+  hoist: boolean;
+  is_default: boolean; // the @everyone role
+  created_at: string;
+}
+
+/** Colonnes de server_roles modifiables par le client (GRANT UPDATE dans 0003). */
+export type ServerRoleUpdate = Partial<Pick<ServerRole, 'name' | 'color' | 'position' | 'permissions' | 'hoist'>>;
+
+/** Assignation d'un role a un membre (table member_roles). Distinct de l'union MemberRole. */
+export interface MemberRoleRow {
+  server_id: string;
+  user_id: string;
+  role_id: string;
+}
+
+export interface ChannelOverwrite {
+  id: string;
+  channel_id: string;
+  target_type: 'role' | 'member';
+  target_id: string; // role id or user id
+  allow: number;
+  deny: number;
+}
+
+export interface PinnedMessage {
+  id: string;
+  channel_id: string;
+  message_id: string;
+  pinned_by: string;
+  created_at: string;
+}
+
+export interface MessageReaction {
+  id: string;
+  message_id: string;
+  user_id: string;
+  emoji: string; // unicode char(s) or 'custom:<server_emojis.id>'
+  created_at: string;
+}
+
+export interface ServerEmoji {
+  id: string;
+  server_id: string;
+  name: string; // [a-z0-9_]{2,32}
+  image_url: string;
+  created_by: string | null;
+  created_at: string;
+}

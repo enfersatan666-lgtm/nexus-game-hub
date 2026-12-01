@@ -182,7 +182,8 @@ export function useMessages(channelId: string | null) {
       )
       .on(
         'postgres_changes',
-        { event: 'DELETE', schema: 'public', table: 'messages', filter: `channel_id=eq.${channelId}` },
+        // DELETE payloads only carry the primary key, so a channel filter would never match.
+        { event: 'DELETE', schema: 'public', table: 'messages' },
         (payload) => {
           setMessages(prev => prev.filter(m => m.id !== (payload.old as { id: string }).id));
         },

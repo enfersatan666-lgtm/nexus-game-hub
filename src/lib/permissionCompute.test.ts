@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { ALL_PERMS, DEFAULT_EVERYONE_PERMS, PERM } from './permissionBits';
 import {
-  buildMemberColorMap, computeChannelPerms, computeServerPerms, highestHoistedRole, isHexColor,
+  isPrivateChannel, buildMemberColorMap, computeChannelPerms, computeServerPerms, highestHoistedRole, isHexColor,
   reorderRoles, setTriState, sortRoles, toBits, topRolePosition, triStateOf,
   type OverwriteRow, type RoleRow,
 } from './permissionCompute';
@@ -153,5 +153,15 @@ describe('reorderRoles', () => {
     const pos = new Map([[x.id, x.position], [y.id, y.position]]);
     ups.forEach(u => pos.set(u.id, u.position));
     expect(pos.get('x')).not.toBe(pos.get('y'));
+  });
+});
+
+describe('isPrivateChannel', () => {
+  const o = (deny: number): OverwriteRow => ({ id: '1', channel_id: 'c', target_type: 'role', target_id: 'ev', allow: 0, deny });
+  it('detects an @everyone VIEW deny', () => {
+    expect(isPrivateChannel([o(PERM.VIEW_CHANNELS)], 'ev', 'c')).toBe(true);
+    expect(isPrivateChannel([o(PERM.SPEAK)], 'ev', 'c')).toBe(false);
+    expect(isPrivateChannel([o(PERM.VIEW_CHANNELS)], 'ev', 'other')).toBe(false);
+    expect(isPrivateChannel([], undefined, 'c')).toBe(false);
   });
 });

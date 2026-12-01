@@ -183,3 +183,10 @@ export function reorderRoles(roles: RoleRow[], roleId: string, dir: -1 | 1): { i
   arr.forEach((r, k) => { if (original.get(r.id) !== next[k]) updates.push({ id: r.id, position: next[k] }); });
   return updates;
 }
+
+/** A channel is "private" when the @everyone role is denied VIEW_CHANNELS on it. */
+export function isPrivateChannel(overwrites: OverwriteRow[], everyoneRoleId: string | undefined, channelId: string): boolean {
+  if (!everyoneRoleId) return false;
+  const ow = overwrites.find(o => o.channel_id === channelId && o.target_type === 'role' && o.target_id === everyoneRoleId);
+  return !!ow && hasBit(toBits(ow.deny), PERM.VIEW_CHANNELS);
+}

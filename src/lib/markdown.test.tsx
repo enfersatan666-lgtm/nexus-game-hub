@@ -64,3 +64,41 @@ describe('renderMarkdown safety', () => {
     expect(marks.length).toBe(2);
   });
 });
+
+describe('custom emojis', () => {
+  const emojis = new Map([['pepe', 'https://cdn.test/pepe.png'], ['blob_ok', 'https://cdn.test/ok.gif']]);
+  const htmlE = (s: string) => render(<div>{renderMarkdown(s, { emojis })}</div>).container.firstElementChild!;
+
+  it('turns known :name: into emoji nodes', () => {
+    const nodes = parseMarkdown('hi :pepe: there', emojis);
+    expect(nodes.map(n => n.type)).toEqual(['text', 'emoji', 'text']);
+    expect(nodes[1]).toEqual({ type: 'emoji', name: 'pepe', url: 'https://cdn.test/pepe.png' });
+  });
+  it('leaves unknown names and everything without a map as text', () => {
+    expect(parseMarkdown(':nope:', emojis)).toEqual([{ type: 'text', value: ':nope:' }]);
+    expect(parseMarkdown(':pepe:')).toEqual([{ type: 'text', value: ':pepe:' }]);
+  });
+  it('does not render emojis inside code', () => {
+    expect(htmlE('`:pepe:`').querySelector('img')).toBeNull();
+  });
+  it('renders an <img> with h-6 w-6 and no raw HTML injection', () => {
+    const el = htmlE('a :pepe: b');
+    const img = el.querySelector('img')!;
+    expect(img.className).toContain('h-6');
+    expect(img.className).toContain('w-6');
+    expect(img.getAttribute('src')).toBe('https://cdn.test/pepe.png');
+    expect(img.getAttribute('alt')).toBe(':pepe:');
+  });
+  it('renders emoji-only messages bigger', () => {
+    const el = htmlE(':pepe: :blob_ok:');
+    expect(el.querySelectorAll('img')).toHaveLength(2);
+    expect(el.querySelector('img')!.className).toContain('h-10');
+  });
+  it('renders unicode emoji-only messages bigger, but not mixed text', () => {
+    expect(html('🔥🔥').querySelector('span')?.className).toContain('text-[2rem]');
+    expect(html('hello 🔥').querySelector('span')).toBeNull();
+  });
+  it('works inside bold', () => {
+    expect(htmlE('**:pepe: hi**').querySelector('strong img')).not.toBeNull();
+  });
+});

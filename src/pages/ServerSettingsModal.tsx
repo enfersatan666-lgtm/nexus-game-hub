@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   X, Settings, Users, Link2, Trash2, Camera, Copy, Check, AlertTriangle, Undo2, Loader2, AlertCircle,
-  Plus, Search, UserMinus,
+  Plus, Search, UserMinus, Shield,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { format, formatDistanceToNowStrict } from 'date-fns';
@@ -11,9 +11,12 @@ import { useApp } from '@/contexts/AppContext';
 import { useMembers, canChangeRole, canKick, assignableRoles, ROLE_BADGE_CLASSES } from '@/hooks/useMembers';
 import { friendlyError, validateImageFile, IMAGE_ACCEPT } from '@/lib/errors';
 import { getInitials, getAvatarColor } from '@/data/mockData';
+import { useRoles } from '@/hooks/useRoles';
+import RolesTab from '@/components/roles/RolesTab';
+import { MemberRoleChips, MemberRolesPopover } from '@/components/roles/MemberRolesControls';
 import type { MemberRole, ServerInvite, ServerRow } from '@/types/database';
 
-type Tab = 'overview' | 'members' | 'invites' | 'delete';
+type Tab = 'overview' | 'roles' | 'members' | 'invites' | 'delete';
 
 const ROLE_NAMES: Record<MemberRole, string> = {
   owner: 'Owner',
@@ -76,6 +79,7 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
   const { user } = useAuth();
   const { setSelectedServer, notifyServersChanged } = useApp();
   const { members, loading: membersLoading, myRole, changeRole, kickMember } = useMembers(open ? serverId : null);
+  const rolesApi = useRoles(open ? serverId : null);
 
   const [tab, setTab] = useState<Tab>('overview');
   const [server, setServer] = useState<ServerRow | null>(null);
@@ -309,7 +313,8 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode; danger?: boolean }[] = [
     { id: 'overview', label: 'Overview', icon: <Settings className="w-4 h-4" /> },
-    { id: 'members', label: 'Members & roles', icon: <Users className="w-4 h-4" /> },
+    { id: 'roles', label: 'Roles', icon: <Shield className="w-4 h-4" /> },
+    { id: 'members', label: 'Members', icon: <Users className="w-4 h-4" /> },
     { id: 'invites', label: 'Invites', icon: <Link2 className="w-4 h-4" /> },
     ...(isOwner ? [{ id: 'delete' as Tab, label: 'Delete server', icon: <Trash2 className="w-4 h-4" />, danger: true }] : []),
   ];
@@ -483,11 +488,14 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
               </section>
             )}
 
+            {/* ------------------------------------------------ ROLES */}
+            {server && tab === 'roles' && <RolesTab serverId={serverId} />}
+
             {/* ------------------------------------------------ MEMBERS */}
             {server && tab === 'members' && (
               <section role="tabpanel" id="spanel-members" aria-labelledby="stab-members" className="space-y-6">
                 <header>
-                  <h3 className="text-xl font-bold text-foreground">Members and roles</h3>
+                  <h3 className="text-xl font-bold text-foreground">Members</h3>
                   <p className="text-sm text-muted-foreground">{members.length} member{members.length !== 1 ? 's' : ''} in this server.</p>
                 </header>
 
@@ -538,13 +546,15 @@ const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({ open, onClose
                             </span>
                           )}
                           <div className="flex-1 min-w-[8rem]">
-                            <p className="text-sm font-medium text-foreground truncate">
+                            <p className="text-sm font-medium text-foreground truncate" style={{ color: rolesApi.rolesOfMember(m.user_id).find(r => r.color)?.color ?? undefined }}>
                               {mname}
                               <span className="text-muted-foreground text-xs ml-1">#{m.profiles?.discriminator ?? '0000'}</span>
                               {isSelf && <span className="ml-2 text-[10px] text-primary">(you)</span>}
                             </p>
                             <p className="text-[11px] text-muted-foreground">Joined {format(new Date(m.joined_at), 'MMM d, yyyy')}</p>
+                            <MemberRoleChips api={rolesApi} userId={m.user_id} />
                           </div>
+                          <MemberRolesPopover api={rolesApi} userId={m.user_id} username={mname} />
 
                           {roleChoices.length > 0 ? (
                             <select

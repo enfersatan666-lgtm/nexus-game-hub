@@ -9,6 +9,11 @@ export default defineConfig({
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
+    // Tests must not depend on a local .env: the Supabase client throws without these.
+    env: {
+      VITE_SUPABASE_URL: "http://test.invalid",
+      VITE_SUPABASE_ANON_KEY: "test-anon-key",
+    },
   },
   resolve: {
     alias: { "@": path.resolve(__dirname, "./src") },

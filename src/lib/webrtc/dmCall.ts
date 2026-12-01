@@ -40,7 +40,9 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 
 const cleanText = (v: unknown, max: number): string | null => {
   if (typeof v !== 'string') return null;
-  const t = v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  let spaced = '';
+  for (const ch of v) { const c = ch.charCodeAt(0); spaced += c < 32 || c === 127 ? ' ' : ch; }
+  const t = spaced.replace(/\s+/g, ' ').trim();
   return t ? t.slice(0, max) : null;
 };
 

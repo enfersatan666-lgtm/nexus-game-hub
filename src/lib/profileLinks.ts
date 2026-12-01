@@ -68,8 +68,18 @@ export function normalizeLinkUrl(raw: string): string | null {
   return href.length <= LINK_URL_MAX ? href : null;
 }
 
+/** Replaces C0 control characters and DEL with `with`. */
+export function stripControl(raw: string, replacement = ''): string {
+  let out = '';
+  for (const ch of raw) {
+    const c = ch.charCodeAt(0);
+    out += c < 32 || c === 127 ? replacement : ch;
+  }
+  return out;
+}
+
 export function normalizeLinkLabel(raw: string): string {
-  return raw.replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, LINK_LABEL_MAX);
+  return stripControl(raw).replace(/\s+/g, ' ').trim().slice(0, LINK_LABEL_MAX);
 }
 
 export interface LinkDraft { label: string; url: string }
@@ -120,7 +130,7 @@ export const ACTIVITY_PRESETS = ['Playing', 'Listening to', 'Watching', 'Studyin
 /** Trims, collapses whitespace, strips control characters, caps at 64. Empty -> null. */
 export function normalizeActivity(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  const t = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, ACTIVITY_MAX).trim();
+  const t = stripControl(raw, ' ').replace(/\s+/g, ' ').trim().slice(0, ACTIVITY_MAX).trim();
   return t || null;
 }
 

@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, Hash, Search, SendHorizontal, Smile, Users, X } from 'lucide-react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, Hash, Search, Users, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
-import { useMessages, MAX_MESSAGE_LENGTH, type LocalMessage } from '@/hooks/useMessages';
+import { useMessages, type LocalMessage } from '@/hooks/useMessages';
 import { useChannels } from '@/hooks/useChannels';
 import { useChannelPermissions } from '@/hooks/usePermissions';
 import { usePins } from '@/hooks/usePins';
@@ -11,18 +11,26 @@ import { useReactions } from '@/hooks/useReactions';
 import { useEmojis } from '@/hooks/useEmojis';
 import { useMemberRoleColors } from '@/hooks/useMemberRoleColors';
 import { PERM } from '@/lib/permissionBits';
-import {
-  applyShortcodeCompletion, findShortcodeQuery, searchCustomEmojis, searchEmojis,
-  type CustomEmoji, type ReactionGroup,
-} from '@/lib/emoji';
-import { EMOJIS } from '@/components/emoji/emojiData';
-import { EmojiPickerPopover, selectionToText } from '@/components/emoji/EmojiPicker';
-import { EmojiAutocomplete, type AutocompleteItem } from '@/components/emoji/EmojiAutocomplete';
+import type { ReactionGroup } from '@/lib/emoji';
+import { supabase } from '@/lib/supabase';
+import { useRoles } from '@/hooks/useRoles';
+import { useUnread } from '@/hooks/useUnread';
+import { useTyping } from '@/hooks/useTyping';
 import { PinnedMessagesPanel } from '@/components/pins/PinnedMessagesPanel';
 import { JitsiVoicePanel } from '@/components/JitsiVoicePanel';
 import MessageItem, { type MessageExtras } from '@/components/MessageItem';
+import { MessageComposer, type ComposerReplyTarget } from '@/components/threads/MessageComposer';
+import { ThreadPanel } from '@/components/threads/ThreadPanel';
+import { useMentionDirectory } from '@/components/threads/useMentionDirectory';
+import ReportMessageDialog from '@/components/moderation/ReportMessageDialog';
 import { leaveVoiceChannel } from '@/hooks/useVoicePresence';
-import { groupMessages, trimMessageContent } from '@/lib/messageGrouping';
+import {
+  computeUnreadDivider, groupMessages, replyExcerpt, resolveReplyPreview, trimMessageContent,
+  type ReplyPreview, type ThreadSummary,
+} from '@/lib/messageGrouping';
+import {
+  mentionsToPlain, messageMentionsUser, type MentionCandidate, type MentionResolver,
+} from '@/lib/mentions';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -30,7 +38,8 @@ import {
 } from '@/components/ui/alert-dialog';
 
 const SCROLL_THRESHOLD = 80;
-const COUNTER_FROM = MAX_MESSAGE_LENGTH - 500;
+/** Minimum gap between two mark_channel_read calls while messages keep arriving. */
+const MARK_READ_MIN_INTERVAL_MS = 3000;
 const SKELETON_WIDTHS = ['w-2/3', 'w-1/2', 'w-3/4', 'w-2/5', 'w-3/5', 'w-1/3'];
 
 // ── Skeleton ─────────────────────────────────────────────────────────────────
@@ -70,11 +79,22 @@ interface ListProps {
   hasMore: boolean;
   loadingOlder: boolean;
   onLoadOlder: () => void;
+  myRoleIds: readonly string[];
+  replyPreviews: ReadonlyMap<string, ReplyPreview | null>;
+  threadSummaries: ReadonlyMap<string, ThreadSummary>;
+  onReply: (m: LocalMessage) => void;
+  onOpenThread: (m: LocalMessage) => void;
+  onReport: (m: LocalMessage) => void;
+  onJumpToMessage: (id: string) => void;
+  /** Frozen "NEW" divider computed when the channel was opened (null = nothing unread). */
+  unread: { firstUnreadId: string; unreadCount: number } | null;
+  onAtBottomChange: (atBottom: boolean) => void;
 }
 
 const MessageList: React.FC<ListProps> = ({
   channelName, channelTopic, messages, loading, query, currentUserId, canModerate,
   onEdit, onRequestDelete, onRetry, onDiscard, getReactions, pinnedIds, extras, getNameColor, jump, hasMore, loadingOlder, onLoadOlder,
+  myRoleIds, replyPreviews, threadSummaries, onReply, onOpenThread, onReport, onJumpToMessage, unread, onAtBottomChange,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
@@ -84,6 +104,7 @@ const MessageList: React.FC<ListProps> = ({
   const [atBottom, setAtBottom] = useState(true);
   const [newCount, setNewCount] = useState(0);
   const [flashId, setFlashId] = useState<string | null>(null);
+  const [dividerAbove, setDividerAbove] = useState(false);
 
   const searching = query.trim().length > 0;
 
@@ -94,7 +115,11 @@ const MessageList: React.FC<ListProps> = ({
       m.content.toLowerCase().includes(q) || (m.profiles?.username ?? '').toLowerCase().includes(q));
   }, [messages, query]);
 
-  const timeline = useMemo(() => groupMessages(visible, { groupConsecutive: !searching }), [visible, searching]);
+  const unreadBeforeId = !searching && unread ? unread.firstUnreadId : null;
+  const timeline = useMemo(
+    () => groupMessages(visible, { groupConsecutive: !searching, unreadBeforeId }),
+    [visible, searching, unreadBeforeId],
+  );
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
     const el = containerRef.current;
@@ -108,7 +133,18 @@ const MessageList: React.FC<ListProps> = ({
     const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < SCROLL_THRESHOLD;
     atBottomRef.current = bottom;
     setAtBottom(bottom);
+    onAtBottomChange(bottom);
     if (bottom) setNewCount(0);
+    const divider = el.querySelector<HTMLElement>('#unread-divider');
+    setDividerAbove(!!divider && divider.getBoundingClientRect().bottom < el.getBoundingClientRect().top);
+  };
+
+  const scrollToDivider = () => {
+    const el = containerRef.current;
+    const divider = el?.querySelector<HTMLElement>('#unread-divider');
+    if (!el || !divider) return;
+    divider.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    setDividerAbove(false);
   };
 
   // Initial positioning + follow new messages unless the user scrolled up
@@ -118,13 +154,19 @@ const MessageList: React.FC<ListProps> = ({
     prevLenRef.current = messages.length;
 
     if (!initialScrollDone.current) {
-      if (messages.length > 0) { scrollToBottom('auto'); initialScrollDone.current = true; }
+      if (messages.length > 0) {
+        // Opened with unread messages: land on the "NEW" divider, otherwise on the latest message
+        const divider = unreadBeforeId ? containerRef.current?.querySelector<HTMLElement>('#unread-divider') : null;
+        if (divider) { divider.scrollIntoView({ block: 'start' }); handleScroll(); } else { scrollToBottom('auto'); }
+        initialScrollDone.current = true;
+      }
       return;
     }
     if (searching || messages.length <= prevLen) return;
     const last = messages[messages.length - 1];
     if (last.user_id === currentUserId || atBottomRef.current) scrollToBottom('smooth');
     else setNewCount(c => c + (messages.length - prevLen));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages, loading, searching, currentUserId, scrollToBottom]);
 
   // Jump to #message-<id> (copied message link)
@@ -213,6 +255,17 @@ const MessageList: React.FC<ListProps> = ({
               <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{item.label}</span>
               <span className="h-px flex-1 bg-border" />
             </div>
+          ) : item.type === 'unread' ? (
+            <div
+              key={item.key}
+              id="unread-divider"
+              role="separator"
+              aria-label={`New messages${unread ? `, ${unread.unreadCount} unread` : ''}`}
+              className="mx-4 mt-3 mb-1 flex items-center gap-2"
+            >
+              <span className="h-px flex-1 bg-nexus-red/70" />
+              <span className="rounded bg-nexus-red/15 px-1.5 py-px text-[10px] font-bold uppercase tracking-wider text-nexus-red">New</span>
+            </div>
           ) : (
             <MessageItem
               key={item.key}
@@ -230,10 +283,28 @@ const MessageList: React.FC<ListProps> = ({
               pinned={pinnedIds.has(item.message.id)}
               extras={extras}
               getNameColor={getNameColor}
+              replyPreview={replyPreviews.get(item.message.id) ?? null}
+              onJumpToMessage={onJumpToMessage}
+              onReply={onReply}
+              onOpenThread={onOpenThread}
+              threadSummary={threadSummaries.get(item.message.id)}
+              mentionsMe={item.message.user_id !== currentUserId && messageMentionsUser(item.message, currentUserId, myRoleIds)}
+              onReport={onReport}
             />
           ),
         )}
       </div>
+
+      {unread && !searching && dividerAbove && (
+        <button
+          type="button"
+          onClick={scrollToDivider}
+          className="absolute left-1/2 top-3 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-nexus-red/60 bg-card px-3 py-1.5 text-xs font-medium text-nexus-red shadow-lg transition-colors hover:bg-nexus-light"
+        >
+          <ArrowUp className="h-3.5 w-3.5" />
+          Jump to first unread
+        </button>
+      )}
 
       {!atBottom && newCount > 0 && (
         <button
@@ -245,165 +316,6 @@ const MessageList: React.FC<ListProps> = ({
           New messages{newCount > 1 ? ` (${newCount})` : ''}
         </button>
       )}
-    </div>
-  );
-};
-
-// ── Message input ────────────────────────────────────────────────────────────
-const MAX_SUGGESTIONS = 8;
-
-const MessageInput: React.FC<{
-  channelName: string;
-  disabled: boolean;
-  /** SEND_MESSAGES missing: the composer is shown but locked. */
-  locked: boolean;
-  customEmojis: CustomEmoji[];
-  sendMessage: (content: string) => Promise<boolean>;
-}> = ({ channelName, disabled, locked, customEmojis, sendMessage }) => {
-  const [value, setValue] = useState('');
-  const [caret, setCaret] = useState(0);
-  const [activeIdx, setActiveIdx] = useState(0);
-  const [dismissedAt, setDismissedAt] = useState<string | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const pendingCaret = useRef<number | null>(null);
-  const listId = useId();
-
-  const query = useMemo(() => findShortcodeQuery(value, caret), [value, caret]);
-  const suggestions = useMemo<AutocompleteItem[]>(() => {
-    if (!query || dismissedAt === `${query.start}:${query.query}`) return [];
-    const custom = searchCustomEmojis(customEmojis, query.query, MAX_SUGGESTIONS).map<AutocompleteItem>(c => ({
-      key: `c:${c.id}`, label: `:${c.name}:`, insert: `:${c.name}:`, imageUrl: c.image_url,
-    }));
-    const uni = searchEmojis(EMOJIS, query.query, MAX_SUGGESTIONS - custom.length).map<AutocompleteItem>(e => ({
-      key: `u:${e.char}`, label: `:${e.name}:`, insert: e.char, char: e.char,
-    }));
-    return [...custom, ...uni].slice(0, MAX_SUGGESTIONS);
-  }, [query, dismissedAt, customEmojis]);
-  const queryKey = query ? `${query.start}:${query.query}` : '';
-  useEffect(() => { setActiveIdx(0); }, [queryKey]);
-
-  // Restore the caret after a programmatic edit
-  useLayoutEffect(() => {
-    if (pendingCaret.current === null) return;
-    const el = textareaRef.current;
-    if (el) { el.focus(); el.setSelectionRange(pendingCaret.current, pendingCaret.current); setCaret(pendingCaret.current); }
-    pendingCaret.current = null;
-  }, [value]);
-
-  const acceptSuggestion = (item: AutocompleteItem) => {
-    if (!query) return;
-    const done = applyShortcodeCompletion(value, query.start, caret, item.insert);
-    pendingCaret.current = done.caret;
-    setValue(done.text.slice(0, MAX_MESSAGE_LENGTH));
-  };
-
-  const insertAtCursor = (text: string) => {
-    const el = textareaRef.current;
-    const start = el?.selectionStart ?? value.length;
-    const end = el?.selectionEnd ?? value.length;
-    const next = `${value.slice(0, start)}${text}${value.slice(end)}`;
-    pendingCaret.current = Math.min(start + text.length, MAX_MESSAGE_LENGTH);
-    setValue(next.slice(0, MAX_MESSAGE_LENGTH));
-  };
-
-  const canSend = value.trim().length > 0 && !disabled && !locked;
-
-  const handleSend = () => {
-    if (!canSend) return;
-    const content = value;
-    setValue('');
-    void sendMessage(content);
-    textareaRef.current?.focus();
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (suggestions.length > 0 && !e.nativeEvent.isComposing) {
-      if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIdx(i => (i + 1) % suggestions.length); return; }
-      if (e.key === 'ArrowUp') { e.preventDefault(); setActiveIdx(i => (i - 1 + suggestions.length) % suggestions.length); return; }
-      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) { e.preventDefault(); acceptSuggestion(suggestions[activeIdx] ?? suggestions[0]); return; }
-      if (e.key === 'Escape') { e.preventDefault(); if (query) setDismissedAt(queryKey); return; }
-    }
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      handleSend();
-    }
-  };
-
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-  }, [value]);
-
-  const remaining = MAX_MESSAGE_LENGTH - value.length;
-
-  return (
-    <div className="relative px-4 pb-4 pt-1 flex-shrink-0">
-      <EmojiAutocomplete
-        items={suggestions}
-        activeIndex={activeIdx}
-        listId={listId}
-        onPick={acceptSuggestion}
-        onHover={setActiveIdx}
-      />
-      <div className="flex items-end gap-2 rounded-lg border border-border bg-nexus-darkest px-3 py-2 transition-shadow focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-primary/40">
-        <textarea
-          ref={textareaRef}
-          value={value}
-          onChange={e => { setValue(e.target.value.slice(0, MAX_MESSAGE_LENGTH)); setCaret(e.target.selectionStart); }}
-          onSelect={e => setCaret(e.currentTarget.selectionStart)}
-          onKeyDown={handleKeyDown}
-          placeholder={locked ? "You don't have permission to send messages here" : `Message #${channelName}`}
-          aria-label={`Message #${channelName}`}
-          role="combobox"
-          aria-expanded={suggestions.length > 0}
-          aria-controls={suggestions.length > 0 ? listId : undefined}
-          aria-activedescendant={suggestions.length > 0 ? `${listId}-${activeIdx}` : undefined}
-          aria-autocomplete="list"
-          disabled={disabled || locked}
-          rows={1}
-          className="max-h-40 flex-1 resize-none overflow-y-auto bg-transparent text-sm leading-6 text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
-        />
-        <div className="flex flex-shrink-0 items-center gap-2 pb-0.5">
-          {value.length >= COUNTER_FROM && (
-            <span
-              aria-live="polite"
-              className={`text-xs tabular-nums ${remaining <= 0 ? 'text-destructive' : remaining <= 100 ? 'text-nexus-yellow' : 'text-muted-foreground'}`}
-            >
-              {remaining}
-            </span>
-          )}
-          <EmojiPickerPopover
-            customEmojis={customEmojis}
-            onSelect={sel => insertAtCursor(selectionToText(sel))}
-            onCloseAutoFocus={e => { e.preventDefault(); textareaRef.current?.focus(); }}
-          >
-            <button
-              type="button"
-              disabled={disabled || locked}
-              aria-label="Open emoji picker"
-              title="Emojis"
-              className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
-            >
-              <Smile className="h-5 w-5" />
-            </button>
-          </EmojiPickerPopover>
-          <button
-            type="button"
-            onClick={handleSend}
-            disabled={!canSend}
-            aria-label="Send message"
-            title="Send (Enter)"
-            className="rounded-md p-1.5 text-primary transition-colors hover:bg-primary/10 disabled:text-muted-foreground/40 disabled:hover:bg-transparent"
-          >
-            <SendHorizontal className="h-5 w-5" />
-          </button>
-        </div>
-      </div>
-      <p className="mt-1 px-1 text-[10px] text-muted-foreground/60 hidden sm:block">
-        Enter to send · Shift+Enter for a new line · **bold** *italic* `code` · :emoji:
-      </p>
     </div>
   );
 };

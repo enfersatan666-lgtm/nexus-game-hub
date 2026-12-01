@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { Edit, LogOut, Copy, Server, X } from 'lucide-react';
+import { Edit, LogOut, Copy, Server, X, Link2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useApp } from '@/contexts/AppContext';
 import { supabase } from '@/lib/supabase';
 import { getInitials, getAvatarColor } from '@/data/mockData';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
+import { ActivityLine, ProfileBadges } from '@/components/dm/ProfileExtras';
+import { parseStoredLinks, safeAccent, linkHost, type RichProfile } from '@/lib/profileLinks';
 
 interface UserProfilePanelProps {
   isOpen: boolean;
@@ -27,7 +29,9 @@ const UserProfilePanel: React.FC<UserProfilePanelProps> = ({ isOpen, onClose, on
       .then(({ count }) => setServerCount(count ?? 0));
   }, [isOpen, user]);
 
-  const profile = currentUserProfile;
+  const profile = currentUserProfile as RichProfile | null;
+  const accent = safeAccent(profile?.accent_color);
+  const links = parseStoredLinks(profile?.links);
   const displayName = profile?.username ?? user?.username ?? 'User';
   const discriminator = profile?.discriminator ?? '0000';
   const userId = user?.id ?? '';
@@ -77,9 +81,12 @@ const UserProfilePanel: React.FC<UserProfilePanelProps> = ({ isOpen, onClose, on
             style={{
               background: profile?.banner_url
                 ? `url(${profile.banner_url}) center/cover`
-                : 'linear-gradient(135deg, hsl(var(--primary) / 0.9), hsl(var(--nexus-violet) / 0.85))',
+                : accent
+                  ? `linear-gradient(135deg, ${accent}, ${accent}66)`
+                  : 'linear-gradient(135deg, hsl(var(--primary) / 0.9), hsl(var(--nexus-violet) / 0.85))',
             }}
           >
+            {accent && <span aria-hidden className="absolute inset-x-0 bottom-0 h-1" style={{ background: accent }} />}
             <button
               onClick={onClose}
               aria-label="Close profile"
@@ -121,6 +128,8 @@ const UserProfilePanel: React.FC<UserProfilePanelProps> = ({ isOpen, onClose, on
             {profile?.pronouns && (
               <p className="text-xs text-muted-foreground mt-0.5">{profile.pronouns}</p>
             )}
+            <ActivityLine activity={profile?.activity} className="mt-0.5 !text-xs" />
+            <ProfileBadges badges={profile?.badges} className="mt-2" />
           </div>
 
           {/* Custom status */}
@@ -138,6 +147,32 @@ const UserProfilePanel: React.FC<UserProfilePanelProps> = ({ isOpen, onClose, on
               <div className="px-4 py-3">
                 <h4 className="nexus-tag mb-1">About me</h4>
                 <p className="text-sm text-foreground leading-relaxed">{profile.bio}</p>
+              </div>
+              <div className="mx-4 h-px bg-border" />
+            </>
+          )}
+
+          {links.length > 0 && (
+            <>
+              <div className="px-4 py-3">
+                <h4 className="nexus-tag mb-1.5">Links</h4>
+                <ul className="flex flex-wrap gap-1.5">
+                  {links.map(l => (
+                    <li key={l.url} className="max-w-full">
+                      <a
+                        href={l.url}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        title={linkHost(l.url)}
+                        className="inline-flex items-center gap-1 max-w-full px-2 py-1 rounded-md border bg-nexus-raised text-xs text-foreground hover:text-primary transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        style={{ borderColor: accent ? `${accent}88` : undefined }}
+                      >
+                        <Link2 className="w-3 h-3 flex-shrink-0" />
+                        <span className="truncate">{l.label}</span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
               </div>
               <div className="mx-4 h-px bg-border" />
             </>

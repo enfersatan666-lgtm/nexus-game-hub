@@ -54,3 +54,17 @@ test.describe('chat', () => {
     await expect(page.locator('#message-m1')).toBeVisible();
   });
 });
+
+test.describe('type to focus', () => {
+  test('typing right after clicking a channel writes into the composer; a search field keeps its own keys', async ({ page, backend }) => {
+    await backend.openApp();
+    await backend.channelLink('announcements').click();
+    await page.keyboard.type('hello');
+    await expect(page.locator('textarea').first()).toHaveValue('hello');
+
+    await page.locator('textarea').first().fill('');
+    await page.getByPlaceholder('Search channels').first().click();
+    await page.keyboard.type('zz');
+    await expect(page.locator('textarea').first()).toHaveValue('');
+  });
+});

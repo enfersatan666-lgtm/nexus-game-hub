@@ -9,6 +9,7 @@ import {
   type MentionCandidate, type MentionPick,
 } from '@/lib/mentions';
 import { typingLabel } from '@/lib/messageGrouping';
+import { shouldCaptureKey } from '@/lib/typeToFocus';
 import { EMOJIS } from '@/components/emoji/emojiData';
 import { EmojiPickerPopover, selectionToText } from '@/components/emoji/EmojiPicker';
 import { EmojiAutocomplete, type AutocompleteItem } from '@/components/emoji/EmojiAutocomplete';
@@ -48,6 +49,8 @@ export interface MessageComposerProps {
   onTyping?: () => void;
   /** Bump to move focus into the composer (e.g. after clicking "Reply"). */
   focusSignal?: number;
+  /** "Just start typing": printable keys pressed outside any field are redirected into this composer. */
+  captureTyping?: boolean;
   /**
    * EXTENSION SLOT (Media agent): buttons rendered inside the input bar, left of the emoji picker
    * (e.g. an "Attach file" button).
@@ -73,7 +76,7 @@ const TypingDots: React.FC = () => (
 
 export const MessageComposer: React.FC<MessageComposerProps> = ({
   label, placeholder, disabled, locked, customEmojis, onSend, mentionCandidates, replyingTo, onCancelReply,
-  typingUsers = [], onTyping, focusSignal = 0, composerAccessory, composerAboveSlot, showHint = true, allowAttachments = false,
+  typingUsers = [], onTyping, focusSignal = 0, captureTyping = false, composerAccessory, composerAboveSlot, showHint = true, allowAttachments = false,
 }) => {
   const [value, setValue] = useState('');
   const [caret, setCaret] = useState(0);
@@ -124,6 +127,27 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
   }, [value]);
 
   useEffect(() => { if (focusSignal > 0) textareaRef.current?.focus(); }, [focusSignal]);
+
+  // Just start typing: a printable key pressed while nothing editable has focus goes into the composer.
+  // The character is inserted explicitly (not left to the browser) so it works the same in every webview.
+  useEffect(() => {
+    if (!captureTyping || disabled || locked) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = textareaRef.current;
+      if (!el || !shouldCaptureKey(e, document.activeElement, document)) return;
+      e.preventDefault();
+      el.focus();
+      const start = el.selectionStart ?? el.value.length;
+      const end = el.selectionEnd ?? start;
+      const next = (el.value.slice(0, start) + e.key + el.value.slice(end)).slice(0, MAX_MESSAGE_LENGTH);
+      const pos = Math.min(start + e.key.length, next.length);
+      setValue(next);
+      pendingCaret.current = pos;
+      if (next.trim()) onTyping?.();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [captureTyping, disabled, locked, onTyping]);
 
   const acceptEmoji = (item: AutocompleteItem) => {
     if (!emojiQuery) return;

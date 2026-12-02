@@ -4,11 +4,16 @@ This repo has three new automations. They need a few switches turned on in GitHu
 
 | Workflow | File | What it does |
 |---|---|---|
-| Auto-merge | `.github/workflows/automerge.yml` | Turns on auto-merge for your pull requests |
 | Deploy Site | `.github/workflows/deploy-site.yml` | Publishes the landing page and legal pages |
 | DB Migrate | `.github/workflows/db-migrate.yml` | Applies new database migrations and deploys Edge Functions |
 
 The existing `CI` workflow (job name: `check`) and `Build Desktop` keep working as before.
+
+> **Auto-merge was removed.** The workflow called `gh pr merge --auto`, which merges a pull request immediately when nothing
+> requires checks, even with the repository setting off, so PRs were merged before CI finished and (because merges made with the
+> built-in token do not start other workflows) without starting the desktop build. Merging is manual again: click **Merge pull request**.
+> The sections about auto-merge below only apply if you decide to add it back together with a branch protection rule that
+> requires the `check` job.
 
 ## 1. Allow auto-merge
 

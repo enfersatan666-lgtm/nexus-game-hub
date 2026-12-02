@@ -98,6 +98,15 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
+            // Start the update check FIRST: if the window below ever fails to build, a fixed release can still
+            // be downloaded and installed automatically instead of leaving the user stuck on a broken version.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = check_for_update(handle).await {
+                    eprintln!("Mise à jour impossible : {e}");
+                }
+            });
+
             // The main window is created here (config has "create": false) so that navigation is under our control:
             // a link in a message must never load a remote page INSIDE the app window, and window.open / target=_blank
             // must open the system browser instead of a second WebView.
@@ -122,12 +131,6 @@ pub fn run() {
                 })
                 .build()?;
 
-            let handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                if let Err(e) = check_for_update(handle).await {
-                    eprintln!("Mise à jour impossible : {e}");
-                }
-            });
             Ok(())
         })
         .run(tauri::generate_context!())

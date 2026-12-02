@@ -5,6 +5,11 @@
 -- No new permission bit: ban/timeout/reports use KICK_MEMBERS (+ hierarchy via can_kick_member),
 -- audit log reads need MANAGE_SERVER (owner/admin hold every bit), announcement posting needs MANAGE_MESSAGES.
 -- Operators: always write "a & (~b)" with parentheses and spaces.
+--
+-- ONE-SHOT (production, pins the only host accepted for attachment / avatar / banner / icon / emoji URLs):
+--   alter database postgres set nexus.storage_host = 'zfeiwcidonffdghnqvhj.supabase.co';
+-- The last block of this file tries to run it by itself (database 'postgres' only, only if still unset).
+-- Without the setting, any *.supabase.co / *.supabase.in host is accepted.
 
 -- ============================================================ TABLES (first: FKs below need them)
 
@@ -1019,6 +1024,53 @@ begin
 end;
 $$;
 
+-- ============================================================ IMAGE URL GUARD
+-- profiles.avatar_url / banner_url, servers.icon_url, server_emojis.image_url: NULL or an https URL of OUR storage
+-- (no whitespace, <= 2048, no user:pass@, no port). Host = nexus.storage_host when set, else *.supabase.co / .in.
+-- Enforced by a trigger that only looks at a value when it is inserted or CHANGES: legacy rows stay valid and
+-- can still be updated on other columns.
+create or replace function public._valid_public_image_url(u text)
+returns boolean language plpgsql stable set search_path = public, pg_temp as $$
+declare
+  v_host text;
+  v_pin text := nullif(current_setting('nexus.storage_host', true), '');
+begin
+  if u is null then return true; end if;
+  if char_length(u) > 2048 or u !~ '^https://[^[:space:]]+$' then return false; end if;
+  v_host := lower(substring(u from '^https://([^/?#]+)'));
+  if v_host is null or v_host ~ '[@:]' then return false; end if;   -- credentials / port
+  if v_pin is not null then return v_host = lower(v_pin); end if;
+  return v_host ~ '^[a-z0-9-]+\.supabase\.(co|in)$';
+end;
+$$;
+
+create or replace function public.guard_image_urls()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  col text;
+  v_new text;
+  v_old text;
+begin
+  foreach col in array tg_argv loop
+    v_new := to_jsonb(new) ->> col;
+    v_old := case when tg_op = 'UPDATE' then to_jsonb(old) ->> col else null end;
+    if (tg_op = 'INSERT' or v_new is distinct from v_old) and not public._valid_public_image_url(v_new) then
+      raise exception 'Invalid image URL for %: it must be an https URL of the project storage', col;
+    end if;
+  end loop;
+  return new;
+end;
+$$;
+drop trigger if exists guard_image_urls_trg on public.profiles;
+create trigger guard_image_urls_trg before insert or update on public.profiles
+  for each row execute function public.guard_image_urls('avatar_url', 'banner_url');
+drop trigger if exists guard_image_urls_trg on public.servers;
+create trigger guard_image_urls_trg before insert or update on public.servers
+  for each row execute function public.guard_image_urls('icon_url');
+drop trigger if exists guard_image_urls_trg on public.server_emojis;
+create trigger guard_image_urls_trg before insert or update on public.server_emojis
+  for each row execute function public.guard_image_urls('image_url');
+
 -- ============================================================ ABUSE GUARDS
 
 -- notification_settings.scope_id is not an FK (server OR channel): cap the rows per user
@@ -1301,6 +1353,7 @@ revoke execute on function
   public.audit_server_timeouts(), public.audit_message_delete(), public.audit_server_invites(),
   public.audit_servers(),
   public._dm_reachable(uuid, uuid), public.guard_notification_settings(), public.link_preview_take(uuid, int, int),
+  public._valid_public_image_url(text), public.guard_image_urls(),
   public.join_server_with_invite(text),
   public.mark_channel_read(uuid), public.unread_counts(uuid),
   public.search_messages(uuid, text, int, timestamptz),
@@ -1316,7 +1369,8 @@ revoke execute on function
   public.audit_channel_categories(), public.audit_server_members(), public.audit_server_bans(),
   public.audit_server_timeouts(), public.audit_message_delete(), public.audit_server_invites(),
   public.audit_servers(),
-  public._dm_reachable(uuid, uuid), public.guard_notification_settings(), public.link_preview_take(uuid, int, int)
+  public._dm_reachable(uuid, uuid), public.guard_notification_settings(), public.link_preview_take(uuid, int, int),
+  public._valid_public_image_url(text), public.guard_image_urls()
   from authenticated;
 grant execute on function
   public.is_channel_timed_out(uuid), public.is_timed_out(uuid, uuid), public.channel_is_announcement(uuid),
@@ -1408,3 +1462,18 @@ create policy avatars_update on storage.objects for update to authenticated
   using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text)
   with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text
               and name !~ '(^|/)\.{1,2}(/|$)' and name !~ '//');
+
+-- ============================================================ PIN THE STORAGE HOST (production only)
+-- Best effort: ALTER DATABASE may be refused (permissions / environment). Never fails the migration.
+-- Takes effect for NEW connections. Elsewhere (local, staging) the block does nothing.
+do $$
+begin
+  if current_database() = 'postgres' and coalesce(current_setting('nexus.storage_host', true), '') = '' then
+    begin
+      execute format('alter database %I set nexus.storage_host = %L', current_database(), 'zfeiwcidonffdghnqvhj.supabase.co');
+    exception when others then
+      raise notice 'could not set nexus.storage_host (%): run the ONE-SHOT command from the header of this file', sqlerrm;
+    end;
+  end if;
+end;
+$$;

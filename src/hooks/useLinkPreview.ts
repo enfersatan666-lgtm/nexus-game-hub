@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { safeHttpsUrl } from '@/lib/safeUrl';
 import { checkUrl, type LinkPreviewData } from '@/lib/linkPreview';
 
 /** Resolved previews (null = nothing to show) and requests in flight, shared by every message row. */
@@ -36,7 +37,8 @@ export function fetchLinkPreview(url: string): Promise<LinkPreviewData | null> {
   const request = slot(async () => {
     try {
       const { data, error } = await supabase.functions.invoke('link-preview', { body: { url } });
-      return error || !isPreview(data) ? null : data;
+      // image_url comes from a cache table / third-party page: only an https URL may reach <img src>
+      return error || !isPreview(data) ? null : { ...data, image_url: safeHttpsUrl(data.image_url) };
     } catch {
       return null;
     }

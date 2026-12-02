@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cssUrl, safeAttachmentUrl, safeHttpsUrl, safeRedirectPath } from './safeUrl';
+import { cssUrl, safeAttachmentUrl, safeMediaUrl, safeHttpsUrl, safeRedirectPath } from './safeUrl';
 
 describe('safeHttpsUrl', () => {
   it('accepts plain https URLs', () => {
@@ -78,5 +78,15 @@ describe('safeRedirectPath', () => {
   it('falls back for non-strings and honours a custom fallback', () => {
     expect(safeRedirectPath(undefined)).toBe('/channels');
     expect(safeRedirectPath({}, '/login')).toBe('/login');
+  });
+});
+
+describe('safeMediaUrl', () => {
+  it('accepts https and our own (possibly http, local) project only', () => {
+    expect(safeMediaUrl('https://cdn.example/e.png', null)).not.toBeNull();
+    expect(safeMediaUrl('http://127.0.0.1:54321/storage/v1/object/public/avatars/e.png', 'http://127.0.0.1:54321')).not.toBeNull();
+    expect(safeMediaUrl('http://evil.example/e.png', 'http://127.0.0.1:54321')).toBeNull();
+    expect(safeMediaUrl('javascript:alert(1)', 'http://127.0.0.1:54321')).toBeNull();
+    expect(safeMediaUrl('data:image/svg+xml,<svg/>', null)).toBeNull();
   });
 });

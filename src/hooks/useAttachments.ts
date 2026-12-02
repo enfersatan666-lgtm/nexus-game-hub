@@ -132,7 +132,7 @@ export async function saveAttachments(
     const { data, error } = await supabase.from('message_attachments').insert(payload).select('*');
     if (error) throw error;
     failed.delete(message.id);
-    cache.set(message.id, merge(cache.get(message.id), (data ?? []).map(sanitizeAttachmentRow).filter((r): r is MessageAttachment => !!r)));
+    cache.set(message.id, merge(cache.get(message.id), (data ?? []).map(r => sanitizeAttachmentRow(r)).filter((r): r is MessageAttachment => !!r)));
     emit();
     return true;
   } catch {

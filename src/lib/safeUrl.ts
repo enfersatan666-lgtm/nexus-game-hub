@@ -21,6 +21,14 @@ export function safeHttpsUrl(raw: unknown): string | null {
   return u.href;
 }
 
+/** https URL, or a URL of our own Supabase project (which is plain http on a local dev stack). For images uploaded through the app. */
+export function safeMediaUrl(raw: unknown, origin: string | null = supabaseOrigin()): string | null {
+  const https = safeHttpsUrl(raw);
+  if (https) return https;
+  const u = parse(raw);
+  return u && origin && u.origin === origin && !u.username && !u.password ? u.href : null;
+}
+
 /** Origin of the configured Supabase project (the only host attachments may come from), or null when unknown. */
 export function supabaseOrigin(): string | null {
   try {

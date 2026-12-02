@@ -1,3 +1,4 @@
+import { safeMediaUrl } from '@/lib/safeUrl';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth, uploadPublicImage, removePublicImage } from '@/contexts/AuthContext';
@@ -129,10 +130,12 @@ export function useEmojis(serverId: string | null) {
     return true;
   }, [emojis, user]);
 
+  // A server manager can store any string in image_url: only https (or our own storage) URLs are ever rendered.
+  const shown = useMemo(() => emojis.filter(e => safeMediaUrl(e.image_url)), [emojis]);
   /** name -> url (markdown renderer). */
-  const emojiMap: EmojiMap = useMemo(() => new Map(emojis.map(e => [e.name, e.image_url])), [emojis]);
+  const emojiMap: EmojiMap = useMemo(() => new Map(shown.map(e => [e.name, e.image_url])), [shown]);
   /** id -> emoji (reactions). */
-  const emojiById = useMemo(() => new Map(emojis.map(e => [e.id, e])), [emojis]);
+  const emojiById = useMemo(() => new Map(shown.map(e => [e.id, e])), [shown]);
 
-  return { emojis, emojiMap, emojiById, loading, uploading, uploadEmoji, deleteEmoji, refetch: fetchEmojis };
+  return { emojis: shown, emojiMap, emojiById, loading, uploading, uploadEmoji, deleteEmoji, refetch: fetchEmojis };
 }

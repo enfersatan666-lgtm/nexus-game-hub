@@ -4,6 +4,7 @@ import { Mail } from 'lucide-react';
 import AuthShell from '@/components/auth/AuthShell';
 import { AuthField, PasswordField, ErrorBanner, SubmitButton } from '@/components/auth/AuthField';
 import { useAuth } from '@/contexts/AuthContext';
+import { safeRedirectPath } from '@/lib/safeUrl';
 import { friendlyAuthError, EMAIL_RE } from '@/lib/authMessages';
 import { getRememberChoice, setRememberChoice } from '@/lib/sessionPolicy';
 
@@ -16,7 +17,7 @@ const Login: React.FC = () => {
   const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as { from?: string } | null)?.from ?? '/channels';
+  const from = safeRedirectPath((location.state as { from?: string } | null)?.from);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

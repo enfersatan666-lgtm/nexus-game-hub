@@ -17,7 +17,9 @@
         "height": 800,
         "minWidth": 940,
         "minHeight": 500,
-        "resizable": true
+        "resizable": true,
+        "label": "main",
+        "create": false
       }
     ],
     "security": {
@@ -25,14 +27,15 @@
         "default-src": "'self'",
         "script-src": "'self'",
         "style-src": "'self' 'unsafe-inline'",
-        "img-src": "'self' data: blob: https://*.supabase.co",
-        "media-src": "'self' blob: data: https://*.supabase.co",
+        "img-src": "'self' data: blob: https:",
+        "media-src": "'self' blob: data: https:",
         "font-src": "'self' data:",
-        "connect-src": "'self' ipc: http://ipc.localhost https://*.supabase.co wss://*.supabase.co https://github.com https://objects.githubusercontent.com https://release-assets.githubusercontent.com",
+        "connect-src": "'self' ipc: http://ipc.localhost https://*.supabase.co wss://*.supabase.co https://github.com https://objects.githubusercontent.com https://release-assets.githubusercontent.com https://api.giphy.com https://tenor.googleapis.com",
         "frame-src": "'none'",
         "worker-src": "'self' blob:",
         "object-src": "'none'",
-        "base-uri": "'self'"
+        "base-uri": "'self'",
+        "form-action": "'self'"
       }
     }
   },

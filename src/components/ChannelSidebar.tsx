@@ -1,11 +1,12 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   Hash, Volume2, Megaphone, ChevronDown, Plus, Settings, Search, Mic, MicOff, Headphones,
-  VolumeX, PhoneOff, Users, UserPlus, X, Lock,
+  VolumeX, PhoneOff, Users, UserPlus, X, Lock, FolderPlus,
 } from 'lucide-react';
 import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useChannels } from '@/hooks/useChannels';
+import RetryPanel from '@/components/system/RetryPanel';
 import { useVoicePresenceCounts, joinVoiceChannel, leaveVoiceChannel } from '@/hooks/useVoicePresence';
 import VoiceParticipants from '@/components/voice/VoiceParticipants';
 import { getInitials, getAvatarColor } from '@/data/mockData';
@@ -20,8 +21,23 @@ import { usePermissionResolver } from '@/hooks/usePermissions';
 import { useRoles } from '@/hooks/useRoles';
 import { PERM } from '@/lib/permissionBits';
 import { isPrivateChannel } from '@/lib/permissionCompute';
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu';
+import {
+  ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSub, ContextMenuSubContent,
+  ContextMenuSubTrigger, ContextMenuTrigger,
+} from '@/components/ui/context-menu';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useVoiceControls } from '@/components/JitsiVoicePanel';
+import { useCategories } from '@/hooks/useCategories';
+import { useUnread } from '@/hooks/useUnread';
+import {
+  moveChannel, moveChannelByOffset, moveCategory, moveCategoryByOffset,
+  type CategoryRow, type ChannelWithCategory,
+} from '@/lib/channelOrder';
+import ChannelTree from '@/components/server/ChannelTree';
+import WelcomeDialog from '@/components/server/WelcomeDialog';
+import { CategoryNameDialog, DeleteCategoryDialog } from '@/components/server/CategoryDialogs';
+import { hasSeenWelcome, markWelcomeSeen } from '@/components/server/serverStorage';
+import SearchDialog, { type SearchChannel } from '@/components/search/SearchDialog';
 import type { ChannelRow } from '@/types/database';
 
 type ChannelType = ChannelRow['type'];
@@ -43,44 +59,20 @@ interface ChannelSidebarProps {
   onOpenServerSettings?: () => void;
 }
 
-const SectionHeader: React.FC<{
-  label: string;
-  open: boolean;
-  onToggle: () => void;
-  onAdd?: () => void;
-  addLabel: string;
-}> = ({ label, open, onToggle, onAdd, addLabel }) => (
-  <div className="flex items-center gap-1 px-1 py-1 group/section">
-    <button
-      onClick={onToggle}
-      aria-expanded={open}
-      className="flex items-center gap-1 flex-1 min-w-0 nexus-tag hover:!text-foreground transition-colors"
-    >
-      <ChevronDown className={`w-3 h-3 transition-transform duration-200 ${open ? '' : '-rotate-90'}`} />
-      <span className="truncate">{label}</span>
-    </button>
-    {onAdd && (
-      <button
-        type="button"
-        onClick={onAdd}
-        aria-label={addLabel}
-        title={addLabel}
-        className="w-5 h-5 rounded-md flex items-center justify-center text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors nexus-press"
-      >
-        <Plus className="w-3.5 h-3.5" />
-      </button>
-    )}
-  </div>
-);
+const NO_CATEGORY = 'none';
 
-/** Row wrapper: hover gear (MANAGE_CHANNELS only) + right-click menu opening the channel settings. */
+/** Row wrapper: hover gear + right-click menu (MANAGE_CHANNELS only): edit, keyboard-friendly move up/down, move to category. */
 const ChannelRowShell: React.FC<{
-  channel: ChannelRow;
+  channel: ChannelWithCategory;
   canManage: boolean;
+  categories: CategoryRow[];
   onOpenSettings: (id: string) => void;
+  onMoveBy: (id: string, delta: -1 | 1) => void;
+  onMoveToCategory: (id: string, categoryId: string | null) => void;
   children: React.ReactNode;
-}> = ({ channel, canManage, onOpenSettings, children }) => {
+}> = ({ channel, canManage, categories, onOpenSettings, onMoveBy, onMoveToCategory, children }) => {
   if (!canManage) return <>{children}</>;
+  const current = channel.category_id ?? null;
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -97,26 +89,64 @@ const ChannelRowShell: React.FC<{
           </button>
         </div>
       </ContextMenuTrigger>
-      <ContextMenuContent className="w-48 bg-nexus-darkest border-border/50">
+      <ContextMenuContent className="w-52 bg-nexus-darkest border-border/50">
         <ContextMenuItem onSelect={() => onOpenSettings(channel.id)}>Edit channel</ContextMenuItem>
+        <ContextMenuItem onSelect={() => onMoveBy(channel.id, -1)}>Move up</ContextMenuItem>
+        <ContextMenuItem onSelect={() => onMoveBy(channel.id, 1)}>Move down</ContextMenuItem>
+        {categories.length > 0 && (
+          <ContextMenuSub>
+            <ContextMenuSubTrigger>Move to category</ContextMenuSubTrigger>
+            <ContextMenuSubContent className="bg-nexus-darkest border-border/50">
+              {current !== null && <ContextMenuItem onSelect={() => onMoveToCategory(channel.id, null)}>No category</ContextMenuItem>}
+              {categories.filter(c => c.id !== current).map(c => (
+                <ContextMenuItem key={c.id} onSelect={() => onMoveToCategory(channel.id, c.id)}>{c.name}</ContextMenuItem>
+              ))}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        )}
       </ContextMenuContent>
     </ContextMenu>
   );
 };
 
+const UnreadIndicators: React.FC<{ unread: number; mentions: number }> = ({ unread, mentions }) => (
+  <>
+    {unread > 0 && mentions === 0 && (
+      <>
+        <span aria-hidden className="w-1.5 h-1.5 rounded-full bg-foreground flex-shrink-0" />
+        <span className="sr-only">Unread messages</span>
+      </>
+    )}
+    {mentions > 0 && (
+      <span
+        className="min-w-4 h-4 px-1 rounded-full bg-nexus-red flex items-center justify-center nexus-mono text-[10px] font-semibold text-white flex-shrink-0"
+        aria-label={`${mentions > 99 ? 'More than 99' : mentions} mentions`}
+      >
+        {mentions > 99 ? '99+' : mentions}
+      </span>
+    )}
+  </>
+);
+
 const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenServerSettings }) => {
-  const { selectedServerId, selectedChannelId, setSelectedChannel, currentUserProfile, activeVoiceChannelId, setActiveVoiceChannel } = useApp();
+  const { selectedServerId, selectedChannelId, setSelectedChannel, currentUserProfile, activeVoiceChannelId, setActiveVoiceChannel, serversVersion } = useApp();
   const { user: authUser } = useAuth();
-  const { channels: allChannels, loading, createChannel, refetch: refetchChannels } = useChannels(selectedServerId);
+  const { channels: allChannels, loading, error: channelsError, createChannel, updatePlacements, refetch: refetchChannels } = useChannels(selectedServerId);
+  const { categories, createCategory, renameCategory, deleteCategory, reorderCategories } = useCategories(selectedServerId);
+  const { byChannel: unreadByChannel } = useUnread(selectedServerId);
   const perms = usePermissionResolver(selectedServerId);
   const rolesApi = useRoles(selectedServerId);
   const canManageChannels = perms.server.can(PERM.MANAGE_CHANNELS);
   const [settingsChannelId, setSettingsChannelId] = useState<string | null>(null);
   const { counts: voiceCounts } = useVoicePresenceCounts(selectedServerId);
   const { muted, deafened, toggleMute, toggleDeafen } = useVoiceControls();
-  const [textOpen, setTextOpen] = useState(true);
-  const [voiceOpen, setVoiceOpen] = useState(true);
-  const [serverName, setServerName] = useState('');
+  const [serverMeta, setServerMeta] = useState<{ id: string; name: string; welcomeTitle: string | null; welcomeMessage: string | null } | null>(null);
+  const serverName = serverMeta && serverMeta.id === selectedServerId ? serverMeta.name : '';
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [welcomeOpen, setWelcomeOpen] = useState(false);
+  const [categoryDialog, setCategoryDialog] = useState<{ mode: 'create' } | { mode: 'rename'; category: CategoryRow } | null>(null);
+  const [categoryToDelete, setCategoryToDelete] = useState<CategoryRow | null>(null);
+  const [newCategoryId, setNewCategoryId] = useState<string>(NO_CATEGORY);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [profilePanelOpen, setProfilePanelOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -141,14 +171,36 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
     };
   }, [dropdownOpen]);
 
-  // Fetch server name
+  // Fetch server name + welcome screen texts (welcome columns come with migration 0004: fall back to the name only)
   React.useEffect(() => {
-    if (!selectedServerId) return;
-    import('@/lib/supabase').then(({ supabase }) => {
-      supabase.from('servers').select('name').eq('id', selectedServerId).maybeSingle().then(({ data }) => {
-        if (data) setServerName(data.name);
-      });
+    if (!selectedServerId) { setServerMeta(null); return; }
+    let cancelled = false;
+    const id = selectedServerId;
+    import('@/lib/supabase').then(async ({ supabase }) => {
+      const full = await supabase.from('servers').select('name, welcome_title, welcome_message').eq('id', id).maybeSingle();
+      if (cancelled) return;
+      if (!full.error && full.data) {
+        const d = full.data as { name: string; welcome_title: string | null; welcome_message: string | null };
+        setServerMeta({ id, name: d.name, welcomeTitle: d.welcome_title, welcomeMessage: d.welcome_message });
+        return;
+      }
+      const basic = await supabase.from('servers').select('name').eq('id', id).maybeSingle();
+      if (!cancelled && basic.data) setServerMeta({ id, name: basic.data.name, welcomeTitle: null, welcomeMessage: null });
     });
+    return () => { cancelled = true; };
+  }, [selectedServerId, serversVersion]);
+
+  // Ctrl+K / Cmd+K opens the server-wide search
+  useEffect(() => {
+    if (!selectedServerId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen(o => !o);
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
   }, [selectedServerId]);
 
   // Hide channels the user cannot view (RLS already filters the list; this also covers live permission changes).
@@ -156,6 +208,32 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
     () => (perms.loading ? allChannels : allChannels.filter(c => perms.channel(c.id).can(PERM.VIEW_CHANNELS))),
     [allChannels, perms],
   );
+  // One-time welcome screen (per server + user)
+  useEffect(() => {
+    if (!serverMeta || serverMeta.id !== selectedServerId || !authUser) { setWelcomeOpen(false); return; }
+    const configured = !!(serverMeta.welcomeTitle?.trim() || serverMeta.welcomeMessage?.trim());
+    setWelcomeOpen(configured && !hasSeenWelcome(serverMeta.id, authUser.id));
+  }, [serverMeta, selectedServerId, authUser]);
+  const dismissWelcome = () => {
+    if (serverMeta && authUser) markWelcomeSeen(serverMeta.id, authUser.id);
+    setWelcomeOpen(false);
+  };
+
+  const searchChannels: SearchChannel[] = useMemo(() => {
+    const names = new Map(categories.map(c => [c.id, c.name]));
+    return channels.map(c => ({ id: c.id, name: c.name, type: c.type, categoryName: c.category_id ? names.get(c.category_id) : undefined }));
+  }, [channels, categories]);
+
+  const jumpToMessage = (channelId: string, messageId: string) => {
+    setSelectedChannel(channelId);
+    const hash = `#message-${messageId}`;
+    // Same hash twice would not fire hashchange: clear it first.
+    if (window.location.hash === hash) {
+      try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch { /* ignore */ }
+    }
+    window.setTimeout(() => { window.location.hash = hash; }, 0);
+  };
+
   const isPrivate = (id: string) => isPrivateChannel(rolesApi.overwrites, rolesApi.everyoneRole?.id, id);
   const settingsChannel = allChannels.find(c => c.id === settingsChannelId) ?? null;
 
@@ -177,9 +255,7 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
   }, [perms, selectedChannelId, allChannels, setSelectedChannel]);
 
   const q = query.trim().toLowerCase();
-  const matches = (c: ChannelRow) => !q || c.name.toLowerCase().includes(q);
-  const textChannels = useMemo(() => channels.filter(c => (c.type === 'text' || c.type === 'announcement') && matches(c)), [channels, q]); // eslint-disable-line react-hooks/exhaustive-deps
-  const voiceChannels = useMemo(() => channels.filter(c => c.type === 'voice' && matches(c)), [channels, q]); // eslint-disable-line react-hooks/exhaustive-deps
+  const filteredChannels = useMemo(() => (q ? channels.filter(c => c.name.toLowerCase().includes(q)) : channels), [channels, q]);
 
   const displayName = currentUserProfile?.username ?? authUser?.username ?? 'User';
   // Privacy: never show the email here (screen sharing). Custom status first, else the presence label.
@@ -209,10 +285,30 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
     }
   };
 
-  const openCreate = (type: ChannelType) => {
+  const openCreate = (type: ChannelType, categoryId: string | null = null) => {
     setNewType(type);
     setNewName('');
+    setNewCategoryId(categoryId ?? NO_CATEGORY);
     setCreateOpen(true);
+  };
+
+  /* ---- ordering (drag & drop, keyboard menu) ---- */
+  const handleMoveChannel = (id: string, categoryId: string | null, beforeId: string | null) => {
+    void updatePlacements(moveChannel(channels, categories, id, categoryId, beforeId));
+  };
+  const handleMoveChannelBy = (id: string, delta: -1 | 1) => {
+    void updatePlacements(moveChannelByOffset(channels, categories, id, delta));
+  };
+  const handleMoveCategory = (id: string, beforeId: string | null) => {
+    void reorderCategories(moveCategory(categories, id, beforeId));
+  };
+  const handleMoveCategoryBy = (id: string, delta: -1 | 1) => {
+    void reorderCategories(moveCategoryByOffset(categories, id, delta));
+  };
+  const confirmDeleteCategory = async () => {
+    const cat = categoryToDelete;
+    setCategoryToDelete(null);
+    if (cat && await deleteCategory(cat.id)) await refetchChannels();
   };
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -221,7 +317,7 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
     if (!clean || !selectedServerId) return;
     setCreating(true);
     try {
-      const ch = await createChannel(clean, newType);
+      const ch = await createChannel(clean, newType, newCategoryId === NO_CATEGORY ? null : newCategoryId);
       if (ch) {
         if (ch.type !== 'voice') setSelectedChannel(ch.id);
         setCreateOpen(false);
@@ -235,26 +331,107 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
     { label: 'Invite people', icon: <UserPlus className="w-4 h-4" />, onClick: () => { setDropdownOpen(false); onOpenServerSettings?.(); } },
     { label: 'Server settings', icon: <Settings className="w-4 h-4" />, onClick: () => { setDropdownOpen(false); onOpenServerSettings?.(); } },
     ...(canManageChannels
-      ? [{ label: 'Create channel', icon: <Hash className="w-4 h-4" />, onClick: () => { setDropdownOpen(false); openCreate('text'); } }]
+      ? [
+          { label: 'Create channel', icon: <Hash className="w-4 h-4" />, onClick: () => { setDropdownOpen(false); openCreate('text'); } },
+          { label: 'Create category', icon: <FolderPlus className="w-4 h-4" />, onClick: () => { setDropdownOpen(false); setCategoryDialog({ mode: 'create' }); } },
+        ]
       : []),
   ];
 
-  const noResults = !loading && q && textChannels.length === 0 && voiceChannels.length === 0;
+  const noResults = !loading && q && filteredChannels.length === 0;
+
+  const shellProps = {
+    canManage: canManageChannels,
+    categories,
+    onOpenSettings: setSettingsChannelId,
+    onMoveBy: handleMoveChannelBy,
+    onMoveToCategory: (id: string, categoryId: string | null) => handleMoveChannel(id, categoryId, null),
+  };
+
+  const renderChannel = (ch: ChannelWithCategory): React.ReactNode => {
+    if (ch.type === 'voice') {
+      const isActive = activeVoiceChannelId === ch.id;
+      const count = voiceCounts[ch.id] ?? 0;
+      const canConnect = perms.channel(ch.id).can(PERM.CONNECT);
+      const blocked = !isActive && !canConnect;
+      return (
+        <>
+          <ChannelRowShell channel={ch} {...shellProps}>
+            <button
+              onClick={() => handleJoinVoice(ch)}
+              disabled={blocked}
+              title={blocked ? 'You do not have permission to connect to this channel' : undefined}
+              data-active={isActive}
+              className={`nexus-row group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm ${canManageChannels ? 'pr-8' : ''} ${blocked ? 'opacity-50 cursor-not-allowed' : ''} ${isActive ? 'font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+            >
+              <ChannelIcon type={ch.type} className={`w-4 h-4 flex-shrink-0 ${isActive ? 'text-primary' : ''}`} />
+              <span className="truncate flex-1 text-left">{ch.name}</span>
+              {(isPrivate(ch.id) || blocked) && <Lock className="w-3 h-3 flex-shrink-0 text-muted-foreground" aria-label={blocked ? 'No permission to connect' : 'Private channel'} />}
+              {isActive && <span className="w-1.5 h-1.5 rounded-full bg-primary animate-nexus-glow-pulse flex-shrink-0" />}
+              {count > 0 && (
+                <span className="flex items-center gap-0.5 nexus-mono text-[10px] text-muted-foreground">
+                  <Users className="w-3 h-3" />{count}
+                </span>
+              )}
+              {!blocked && (
+                <span className={`nexus-tag !text-[9px] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity ${isActive ? '!text-nexus-red' : '!text-primary'}`}>
+                  {isActive ? 'Leave' : 'Join'}
+                </span>
+              )}
+            </button>
+          </ChannelRowShell>
+          <VoiceParticipants channelId={ch.id} />
+        </>
+      );
+    }
+    const active = ch.id === selectedChannelId;
+    // The channel you are looking at never shows a badge
+    const u = active ? undefined : unreadByChannel[ch.id];
+    const unread = u?.unread ?? 0;
+    const mentions = u?.mentions ?? 0;
+    return (
+      <ChannelRowShell channel={ch} {...shellProps}>
+        <button
+          onClick={() => setSelectedChannel(ch.id)}
+          data-active={active}
+          aria-current={active ? 'page' : undefined}
+          className={`nexus-row group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm ${canManageChannels ? 'pr-8' : ''} ${active ? 'font-medium' : unread > 0 ? 'font-semibold text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+        >
+          <ChannelIcon type={ch.type} className={`w-4 h-4 flex-shrink-0 ${active ? 'text-primary' : ''}`} />
+          <span className="truncate flex-1 text-left">{ch.name}</span>
+          {isPrivate(ch.id) && <Lock className="w-3 h-3 flex-shrink-0 text-muted-foreground" aria-label="Private channel" />}
+          <UnreadIndicators unread={unread} mentions={mentions} />
+        </button>
+      </ChannelRowShell>
+    );
+  };
 
   return (
     <>
       <aside aria-label="Channels" className="nexus-panel nexus-panel-enter w-64 min-w-[256px] h-full flex flex-col" style={{ animationDelay: '60ms' }}>
         {/* Server header with dropdown */}
         <div className="relative z-20 nexus-hairline" ref={dropdownRef}>
-          <button
-            onClick={() => setDropdownOpen(p => !p)}
-            aria-haspopup="menu"
-            aria-expanded={dropdownOpen}
-            className="w-full h-14 px-4 flex items-center justify-between border-b border-border hover:bg-nexus-light/40 transition-colors"
-          >
-            <span className="font-display font-semibold text-foreground text-[15px] truncate">{serverName || 'Select a server'}</span>
-            <ChevronDown className={`w-4 h-4 text-muted-foreground transition-transform duration-200 ${dropdownOpen ? 'rotate-180 text-primary' : ''}`} />
-          </button>
+          <div className="flex items-center border-b border-border">
+            <button
+              onClick={() => setDropdownOpen(p => !p)}
+              aria-haspopup="menu"
+              aria-expanded={dropdownOpen}
+              className="flex-1 min-w-0 h-14 pl-4 pr-2 flex items-center justify-between hover:bg-nexus-light/40 transition-colors"
+            >
+              <span className="font-display font-semibold text-foreground text-[15px] truncate">{serverName || 'Select a server'}</span>
+              <ChevronDown className={`w-4 h-4 flex-shrink-0 ml-2 text-muted-foreground transition-transform duration-200 ${dropdownOpen ? 'rotate-180 text-primary' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              disabled={!selectedServerId}
+              aria-label="Search this server (Ctrl+K)"
+              title="Search (Ctrl+K)"
+              className="w-8 h-8 mr-3 rounded-lg flex items-center justify-center text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors nexus-press disabled:opacity-40"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+          </div>
 
           {dropdownOpen && (
             <div role="menu" className="absolute top-[58px] left-2 right-2 bg-popover border border-border rounded-xl shadow-[0_18px_40px_-12px_hsl(232_60%_2%/0.9),0_0_24px_-8px_hsl(var(--primary)/0.3)] z-30 p-1.5 animate-scale-in origin-top">
@@ -300,74 +477,51 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
                 <Skeleton key={i} className="h-8 w-full rounded-lg" />
               ))}
             </div>
+          ) : channelsError && allChannels.length === 0 ? (
+            <RetryPanel compact message="We could not load the channels." onRetry={() => { void refetchChannels(); }} />
           ) : (
             <>
               {noResults && <p className="px-3 py-6 text-center text-xs text-muted-foreground">No channel matches “{query}”.</p>}
 
-              {/* Text channels */}
-              {(!q || textChannels.length > 0) && (
-                <div>
-                  <SectionHeader label="Text channels" open={textOpen} onToggle={() => setTextOpen(p => !p)} onAdd={canManageChannels ? () => openCreate('text') : undefined} addLabel="Create text channel" />
-                  {textOpen && textChannels.map(ch => {
-                    const active = ch.id === selectedChannelId;
-                    return (
-                      <ChannelRowShell key={ch.id} channel={ch} canManage={canManageChannels} onOpenSettings={setSettingsChannelId}>
-                        <button
-                          onClick={() => setSelectedChannel(ch.id)}
-                          data-active={active}
-                          aria-current={active ? 'page' : undefined}
-                          className={`nexus-row group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm ${canManageChannels ? 'pr-8' : ''} ${active ? 'font-medium' : 'text-muted-foreground hover:text-foreground'}`}
-                        >
-                          <ChannelIcon type={ch.type} className={`w-4 h-4 flex-shrink-0 ${active ? 'text-primary' : ''}`} />
-                          <span className="truncate flex-1 text-left">{ch.name}</span>
-                          {isPrivate(ch.id) && <Lock className="w-3 h-3 flex-shrink-0 text-muted-foreground" aria-label="Private channel" />}
-                        </button>
-                      </ChannelRowShell>
-                    );
-                  })}
+              {canManageChannels && !q && (
+                <div className="flex items-center gap-1 px-1 pb-1">
+                  <span className="nexus-tag flex-1">Channels</span>
+                  <button
+                    type="button"
+                    onClick={() => setCategoryDialog({ mode: 'create' })}
+                    aria-label="Create category"
+                    title="Create category"
+                    className="w-5 h-5 rounded-md flex items-center justify-center text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors nexus-press"
+                  >
+                    <FolderPlus className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openCreate('text')}
+                    aria-label="Create channel"
+                    title="Create channel"
+                    className="w-5 h-5 rounded-md flex items-center justify-center text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors nexus-press"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               )}
-
-              {/* Voice channels */}
-              {(!q || voiceChannels.length > 0) && (
-                <div>
-                  <SectionHeader label="Voice channels" open={voiceOpen} onToggle={() => setVoiceOpen(p => !p)} onAdd={canManageChannels ? () => openCreate('voice') : undefined} addLabel="Create voice channel" />
-                  {voiceOpen && voiceChannels.map(ch => {
-                    const isActive = activeVoiceChannelId === ch.id;
-                    const count = voiceCounts[ch.id] ?? 0;
-                    const canConnect = perms.channel(ch.id).can(PERM.CONNECT);
-                    const blocked = !isActive && !canConnect;
-                    return (
-                      <React.Fragment key={ch.id}>
-                      <ChannelRowShell channel={ch} canManage={canManageChannels} onOpenSettings={setSettingsChannelId}>
-                        <button
-                          onClick={() => handleJoinVoice(ch)}
-                          disabled={blocked}
-                          title={blocked ? 'You do not have permission to connect to this channel' : undefined}
-                          data-active={isActive}
-                          className={`nexus-row group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm ${canManageChannels ? 'pr-8' : ''} ${blocked ? 'opacity-50 cursor-not-allowed' : ''} ${isActive ? 'font-medium' : 'text-muted-foreground hover:text-foreground'}`}
-                        >
-                          <ChannelIcon type={ch.type} className={`w-4 h-4 flex-shrink-0 ${isActive ? 'text-primary' : ''}`} />
-                          <span className="truncate flex-1 text-left">{ch.name}</span>
-                          {(isPrivate(ch.id) || blocked) && <Lock className="w-3 h-3 flex-shrink-0 text-muted-foreground" aria-label={blocked ? 'No permission to connect' : 'Private channel'} />}
-                          {isActive && <span className="w-1.5 h-1.5 rounded-full bg-primary animate-nexus-glow-pulse flex-shrink-0" />}
-                          {count > 0 && (
-                            <span className="flex items-center gap-0.5 nexus-mono text-[10px] text-muted-foreground">
-                              <Users className="w-3 h-3" />{count}
-                            </span>
-                          )}
-                          {!blocked && (
-                            <span className={`nexus-tag !text-[9px] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity ${isActive ? '!text-nexus-red' : '!text-primary'}`}>
-                              {isActive ? 'Leave' : 'Join'}
-                            </span>
-                          )}
-                        </button>
-                      </ChannelRowShell>
-                      <VoiceParticipants channelId={ch.id} />
-                      </React.Fragment>
-                    );
-                  })}
-                </div>
+              {selectedServerId && (
+                <ChannelTree
+                  serverId={selectedServerId}
+                  channels={filteredChannels}
+                  categories={categories}
+                  canManage={canManageChannels}
+                  searching={!!q}
+                  keepVisible={ch => ch.id === selectedChannelId || ch.id === activeVoiceChannelId || (unreadByChannel[ch.id]?.unread ?? 0) > 0}
+                  renderChannel={renderChannel}
+                  onMoveChannel={handleMoveChannel}
+                  onMoveCategory={handleMoveCategory}
+                  onMoveCategoryBy={handleMoveCategoryBy}
+                  onAddChannel={categoryId => openCreate('text', categoryId)}
+                  onRenameCategory={category => setCategoryDialog({ mode: 'rename', category })}
+                  onDeleteCategory={setCategoryToDelete}
+                />
               )}
             </>
           )}
@@ -474,6 +628,20 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
                 ))}
               </div>
             </div>
+            {categories.length > 0 && (
+              <div className="space-y-2">
+                <Label htmlFor="channel-category" className="nexus-tag">Category</Label>
+                <Select value={newCategoryId} onValueChange={setNewCategoryId}>
+                  <SelectTrigger id="channel-category" className="nexus-input h-10">
+                    <SelectValue placeholder="No category" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_CATEGORY}>No category</SelectItem>
+                    {categories.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             <div className="space-y-2">
               <Label htmlFor="channel-name" className="nexus-tag">Channel name</Label>
               <Input
@@ -508,6 +676,34 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
           serverId={selectedServerId}
         />
       )}
+
+      <SearchDialog
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        serverId={selectedServerId}
+        channels={searchChannels}
+        onOpenChannel={setSelectedChannel}
+        onJumpToMessage={jumpToMessage}
+      />
+
+      <WelcomeDialog
+        open={welcomeOpen}
+        serverName={serverName}
+        title={serverMeta?.welcomeTitle ?? null}
+        message={serverMeta?.welcomeMessage ?? null}
+        channels={channels.filter(c => c.type !== 'voice')}
+        onOpenChannel={setSelectedChannel}
+        onDismiss={dismissWelcome}
+      />
+
+      <CategoryNameDialog
+        open={categoryDialog !== null}
+        mode={categoryDialog?.mode ?? 'create'}
+        initialName={categoryDialog?.mode === 'rename' ? categoryDialog.category.name : ''}
+        onSubmit={name => (categoryDialog?.mode === 'rename' ? renameCategory(categoryDialog.category.id, name) : createCategory(name))}
+        onClose={() => setCategoryDialog(null)}
+      />
+      <DeleteCategoryDialog name={categoryToDelete?.name ?? null} onConfirm={confirmDeleteCategory} onClose={() => setCategoryToDelete(null)} />
 
       {/* User Profile Panel */}
       <UserProfilePanel

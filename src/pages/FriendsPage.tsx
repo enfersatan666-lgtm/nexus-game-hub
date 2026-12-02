@@ -5,6 +5,8 @@ import { useFriends, type FriendEntry } from '@/hooks/useFriends';
 import { useApp } from '@/contexts/AppContext';
 import UserAvatar from '@/components/UserAvatar';
 import { statusLabel } from '@/components/userAvatarMeta';
+import { ActivityLine } from '@/components/dm/ProfileExtras';
+import type { RichProfile } from '@/lib/profileLinks';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -126,6 +128,7 @@ const FriendsPage: React.FC = () => {
                     {profile.username}<span className="font-mono text-xs text-muted-foreground/70 font-normal">#{profile.discriminator}</span>
                   </p>
                   <p className="text-xs text-muted-foreground truncate">{profile.custom_status || statusLabel[profile.status ?? 'offline']}</p>
+                  <ActivityLine activity={(profile as RichProfile).activity} />
                 </div>
                 <button className={iconBtn} title="Message" aria-label={`Message ${profile.username}`} onClick={() => setSelectedDMUser(profile.id)}>
                   <MessageCircle className="w-4 h-4" />

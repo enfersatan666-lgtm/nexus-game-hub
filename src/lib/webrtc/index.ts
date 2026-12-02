@@ -9,3 +9,4 @@ export { MicTest } from './micTest';
 export { createSupabaseSignaling } from './supabaseSignaling';
 export * from './layout';
 export * from './videoQuality';
+export * from './dmCall';

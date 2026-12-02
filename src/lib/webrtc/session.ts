@@ -9,7 +9,7 @@ import {
   type ContentHint, type OutboundVideoStats, type SavedVideoQuality, type VideoSendPolicy, type VideoSource,
 } from './videoQuality';
 import {
-  isAddressedTo, parsePresenceMeta, parseVoiceMessage,
+  MAX_PEERS, isAddressedTo, parsePresenceMeta, parseVoiceMessage,
   type PresenceMeta, type VideoKind, type VoiceMessage,
 } from './protocol';
 
@@ -299,6 +299,14 @@ export class VoiceSession {
     for (const raw of rawMetas) {
       const m = parsePresenceMeta(raw);
       if (m && m.userId !== me.userId) next.set(m.userId, m);
+    }
+    if (next.size > MAX_PEERS) {
+      // Flood protection: keep the longest-present members (and anyone we are already linked with).
+      const keep = [...next.values()]
+        .sort((a, b) => Number(this.links.has(b.userId)) - Number(this.links.has(a.userId)) || a.joinedAt - b.joinedAt)
+        .slice(0, MAX_PEERS);
+      next.clear();
+      for (const m of keep) next.set(m.userId, m);
     }
     this.remoteMetas = next;
     for (const id of [...this.links.keys()]) if (!next.has(id)) this.removeLink(id);

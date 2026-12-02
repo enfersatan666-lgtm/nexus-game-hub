@@ -48,7 +48,7 @@ export function useFriends() {
         .select(`
           *,
           friend:friend_id (
-            id, username, discriminator, avatar_url, status, custom_status
+            id, username, discriminator, avatar_url, status, custom_status, activity, accent_color
           )
         `)
         .eq('user_id', currentUserId)

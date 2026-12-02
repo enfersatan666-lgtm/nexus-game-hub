@@ -1,3 +1,4 @@
+import { PRIVATE_CHANNELS } from '@/lib/realtimePrivate';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { SIGNAL_EVENT } from './config';
 import { voiceTopic, type PresenceMeta, type VoiceMessage } from './protocol';
@@ -6,7 +7,7 @@ import type { SignalingChannel, SignalingHandlers } from './session';
 /** Realtime channel `voice:<channelId>`: broadcast for offer/answer/ice, presence for the roster. */
 export function createSupabaseSignaling(client: SupabaseClient, channelId: string, selfId: string): SignalingChannel {
   const channel = client.channel(voiceTopic(channelId), {
-    config: { broadcast: { self: false, ack: false }, presence: { key: selfId } },
+    config: { broadcast: { self: false, ack: false }, presence: { key: selfId }, private: PRIVATE_CHANNELS },
   });
   let closed = false;
 

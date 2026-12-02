@@ -3,6 +3,8 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
 import type { Profile } from '@/types/database';
+import { useGroupConversations } from '@/hooks/useGroupDMs';
+import { useCallBridge } from '@/components/dm/useCallBridge';
 
 export interface DMMessage {
   id: string;
@@ -213,17 +215,18 @@ export function useDMConversations() {
   const [conversations, setConversations] = useState<DMConversation[]>([]);
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
   const fetchConversations = useCallback(async () => {
     if (!currentUserId) { setLoading(false); return; }
     try {
-      const [{ data }, { data: unreadRows }] = await Promise.all([
+      const [{ data, error: listError }, { data: unreadRows }] = await Promise.all([
         supabase
           .from('direct_messages')
           .select(`
             sender_id, receiver_id, content, created_at,
-            sender:sender_id (id, username, discriminator, avatar_url, status, custom_status),
-            receiver:receiver_id (id, username, discriminator, avatar_url, status, custom_status)
+            sender:sender_id (*),
+            receiver:receiver_id (*)
           `)
           .or(`sender_id.eq.${currentUserId},receiver_id.eq.${currentUserId}`)
           .order('created_at', { ascending: false })
@@ -235,7 +238,9 @@ export function useDMConversations() {
           .eq('read', false),
       ]);
 
+      if (listError) throw listError;
       if (!data) return;
+      setError(false);
 
       const unread: Record<string, number> = {};
       for (const row of (unreadRows ?? []) as { sender_id: string }[]) {
@@ -259,7 +264,8 @@ export function useDMConversations() {
       setConversations(Array.from(convMap.values()));
       setUnreadCounts(unread);
     } catch {
-      // silently fail: the list simply stays as it was
+      // the list stays as it was; the sidebar shows an inline Retry when it is empty
+      setError(true);
     } finally {
       setLoading(false);
     }
@@ -279,7 +285,12 @@ export function useDMConversations() {
     return () => { supabase.removeChannel(sub); };
   }, [currentUserId, fetchConversations, instanceId]);
 
-  const totalUnread = Object.values(unreadCounts).reduce((s, v) => s + v, 0);
+  // Group conversations share one app-wide store; their unread count joins the sidebar badge.
+  const { totalUnread: groupUnread } = useGroupConversations();
+  // Private-call plumbing (incoming ring listener) rides on this hook because the server sidebar always mounts it.
+  useCallBridge();
 
-  return { conversations, totalUnread, loading, refetch: fetchConversations };
+  const totalUnread = Object.values(unreadCounts).reduce((s, v) => s + v, 0) + groupUnread;
+
+  return { conversations, totalUnread, loading, error, refetch: fetchConversations };
 }

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VoiceSession, type SignalingChannel, type SignalingHandlers, type VoiceSessionDeps } from './session';
-import type { PresenceMeta, VoiceMessage } from './protocol';
+import { MAX_PEERS, type PresenceMeta, type VoiceMessage } from './protocol';
 
 class FakeSignaling implements SignalingChannel {
   handlers!: SignalingHandlers;
@@ -84,6 +84,17 @@ describe('VoiceSession', () => {
     expect(sig.tracked[0]).toMatchObject({ userId: 'm', username: 'Me' });
     sig.handlers.onPresence([meta('m'), meta('z')]);
     expect(session.getState().participants.map(p => p.userId).sort()).toEqual(['m', 'z']);
+  });
+
+  it('never opens more than MAX_PEERS links, whatever the presence flood (anyone can join voice:<id>)', async () => {
+    const { session, sig } = setup();
+    session.join(me);
+    sig.handlers.onStatus('connected');
+    const flood = Array.from({ length: 500 }, (_, i) => meta(`x${String(i).padStart(3, '0')}`, { joinedAt: 1000 + i }));
+    sig.handlers.onPresence([meta('m'), ...flood]);
+    await flush();
+    expect(FakePC.all.length).toBeLessThanOrEqual(MAX_PEERS);
+    expect(session.getState().participants.length).toBeLessThanOrEqual(MAX_PEERS + 1);
   });
 
   it('the smaller userId offers; the larger one waits (then asks with hello)', async () => {

@@ -1,0 +1,132 @@
+name: DB Migrate
+
+# Applies supabase/migrations to PRODUCTION and deploys Edge Functions when they change on main.
+# Pull requests only run static file checks (no database access, no secrets).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/migrations/**'
+      - 'supabase/functions/**'
+      - 'scripts/prepare-migrations.mjs'
+      - '.github/workflows/db-migrate.yml'
+  pull_request:
+    paths:
+      - 'supabase/migrations/**'
+      - 'scripts/*migrations*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never let two runs touch the database at the same time; queue instead of cancelling mid-migration.
+concurrency:
+  group: db-migrate-production
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Migration file tests
+        run: node --test scripts/prepare-migrations.test.mjs
+      - name: Check naming, ordering, idempotence smells
+        run: node scripts/check-migrations.mjs
+      - name: Dry-run timestamp mapping
+        run: node scripts/prepare-migrations.mjs --dry-run
+
+  migrate:
+    # production credentials: main only (workflow_dispatch can otherwise be started on any branch)
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Secrets are given to the steps that need them (below), not to the whole job.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Verify secrets are set
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
+        run: |
+          for v in SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_ID; do
+            if [ -z "${!v}" ]; then echo "::error::Repository secret $v is missing (see docs/automation-setup.md)"; exit 1; fi
+          done
+
+      - name: Validate migration files
+        run: node scripts/check-migrations.mjs
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Prepare CLI workdir (rename NNNN_x.sql to timestamp format)
+        run: node scripts/prepare-migrations.mjs --out .supabase-work
+
+      # The CLI reads SUPABASE_DB_PASSWORD from the environment: no password on the command line (ps / logs).
+      - name: Link production project
+        working-directory: .supabase-work
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
+        run: supabase link --project-ref "$SUPABASE_PROJECT_ID"
+
+      # 0001-0003 were applied by hand in the SQL Editor: mark them as applied so only newer files run.
+      - name: Mark manually-applied migrations as applied (idempotent)
+        working-directory: .supabase-work
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set +e
+          out=$(supabase migration repair --status applied 20260101000001 20260101000002 20260101000003 2>&1)
+          code=$?
+          echo "${out//"$SUPABASE_DB_PASSWORD"/***}"
+          if [ $code -ne 0 ] && ! echo "$out" | grep -qi "already"; then
+            echo "::error::migration repair failed"; exit $code
+          fi
+          exit 0
+
+      - name: Show pending migrations
+        working-directory: .supabase-work
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          supabase migration list
+          echo "--- dry run (nothing is applied) ---"
+          supabase db push --dry-run
+
+      # Each migration file runs in a single transaction: a failing file changes nothing and fails this job.
+      - name: Apply migrations
+        working-directory: .supabase-work
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: supabase db push --yes
+
+      - name: Deploy Edge Functions
+        working-directory: .supabase-work
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
+        run: |
+          if [ ! -d supabase/functions ]; then echo "No supabase/functions directory, skipping."; exit 0; fi
+          for dir in supabase/functions/*/; do
+            name=$(basename "$dir")
+            case "$name" in _*) continue ;; esac
+            flags=""
+            if [ "$name" = "stripe-webhook" ]; then flags="--no-verify-jwt"; fi
+            echo "Deploying function: $name $flags"
+            supabase functions deploy "$name" --project-ref "$SUPABASE_PROJECT_ID" $flags
+          done

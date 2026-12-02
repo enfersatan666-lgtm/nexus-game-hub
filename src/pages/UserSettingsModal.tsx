@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  X, UserRound, Radio, KeyRound, LogOut, Camera, Trash2, Undo2, Copy, Check, Loader2, AlertCircle, ImagePlus, Eye, EyeOff,
+  X, UserRound, Radio, KeyRound, LogOut, Camera, Trash2, Undo2, Copy, Check, Loader2, AlertCircle, ImagePlus, Eye, EyeOff, Plus, Link2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth, uploadPublicImage, removePublicImage } from '@/contexts/AuthContext';
@@ -9,14 +9,30 @@ import { maskEmail } from '@/lib/privacy';
 import { OUTPUT_PRESETS, croppedFileName } from '@/lib/imageCrop';
 import ImageCropDialog from '@/components/imageCrop/ImageCropDialog';
 import { getInitials, getAvatarColor } from '@/data/mockData';
-import type { Profile, PresenceStatus, ProfileUpdate } from '@/types/database';
+import { ProfileBadges } from '@/components/dm/ProfileExtras';
+import { Bell } from 'lucide-react';
+import { NotificationSettings } from '@/components/notifications/NotificationSettings';
+import AccountDataPanel from '@/components/account/AccountDataPanel';
+import SubscriptionPanel from '@/components/billing/SubscriptionPanel';
+import {
+  ACCENT_PRESETS, ACTIVITY_MAX, ACTIVITY_PRESETS, LINK_LABEL_MAX, MAX_LINKS, linkHost, normalizeAccent, normalizeActivity,
+  parseStoredLinks, safeAccent, sameLinks, validateLinkDrafts, type LinkDraft, type RichProfile,
+} from '@/lib/profileLinks';
+import { Switch } from '@/components/ui/switch';
+import { getReduceEffects, setReduceEffects } from '@/lib/appearance';
+import { buildReport, copyText } from '@/lib/diagnostics';
+import type { Profile, PresenceStatus, ProfileLink, ProfileUpdate } from '@/types/database';
 
-type Tab = 'profile' | 'presence' | 'account';
+/** Columns added by migration 0004 on top of the historical ProfileUpdate. */
+type FullProfilePatch = ProfileUpdate & { activity?: string | null; accent_color?: string | null; links?: ProfileLink[] };
+
+type Tab = 'profile' | 'presence' | 'notifications' | 'account';
 
 const TABS: { id: Tab; label: string; hint: string; icon: React.ReactNode }[] = [
   { id: 'profile', label: 'Profile', hint: 'Avatar, banner, bio', icon: <UserRound className="w-4 h-4" /> },
   { id: 'presence', label: 'Status', hint: 'Presence and custom status', icon: <Radio className="w-4 h-4" /> },
-  { id: 'account', label: 'Account', hint: 'Email, identity, sign out', icon: <KeyRound className="w-4 h-4" /> },
+  { id: 'notifications', label: 'Notifications', hint: 'Desktop alerts and mutes', icon: <Bell className="w-4 h-4" /> },
+  { id: 'account', label: 'Account', hint: 'Email, plan, data, sign out', icon: <KeyRound className="w-4 h-4" /> },
 ];
 
 const STATUS_OPTIONS: { value: PresenceStatus; label: string; desc: string; dot: string }[] = [
@@ -45,10 +61,18 @@ interface Draft {
   customStatus: string;
   avatar: ImageDraft;
   banner: ImageDraft;
+  /** Hex text as typed ("#2ee6d0" or empty for the default). */
+  accent: string;
+  links: LinkDraft[];
+  activity: string;
 }
 
-function draftFromProfile(p: Profile | null, fallbackName: string): Draft {
+function draftFromProfile(profile: Profile | null, fallbackName: string): Draft {
+  const p = profile as RichProfile | null;
   return {
+    accent: safeAccent(p?.accent_color) ?? '',
+    links: parseStoredLinks(p?.links).map(l => ({ label: l.label, url: l.url })),
+    activity: p?.activity ?? '',
     username: p?.username ?? fallbackName,
     pronouns: p?.pronouns ?? '',
     bio: p?.bio ?? '',
@@ -276,7 +300,174 @@ const MaskedEmail: React.FC<{ email: string }> = ({ email }) => {
   );
 };
 
+// ------------------------------------------------------------ ACCENT + LINKS
+
+const AccentField: React.FC<{ value: string; onChange: (v: string) => void }> = ({ value, onChange }) => {
+  const normalized = normalizeAccent(value);
+  const invalid = value.trim() !== '' && !normalized;
+  return (
+    <div>
+      <p className={labelCls}>Accent colour</p>
+      <div role="radiogroup" aria-label="Accent colour presets" className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          role="radio"
+          aria-checked={!normalized && !invalid}
+          onClick={() => onChange('')}
+          className={`h-8 px-2.5 rounded-md border text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+            !value.trim() ? 'border-primary text-primary bg-primary/10' : 'border-border text-muted-foreground hover:border-primary/50'
+          }`}
+        >
+          Default
+        </button>
+        {ACCENT_PRESETS.map(p => {
+          const on = normalized === p.value;
+          return (
+            <button
+              key={p.value}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              aria-label={p.label}
+              title={p.label}
+              onClick={() => onChange(p.value)}
+              className={`w-8 h-8 rounded-full border-2 flex items-center justify-center transition-transform hover:scale-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-nexus-darker ${on ? 'border-foreground' : 'border-transparent'}`}
+              style={{ background: p.value }}
+            >
+              {on && <Check className="w-4 h-4 text-black/80" />}
+            </button>
+          );
+        })}
+        <div className="flex items-center gap-2 ml-1">
+          <span className="w-8 h-8 rounded-md border border-border flex-shrink-0" style={{ background: normalized ?? 'transparent' }} aria-hidden />
+          <input
+            value={value}
+            onChange={e => onChange(e.target.value.slice(0, 7))}
+            placeholder="#2ee6d0"
+            aria-label="Accent colour hex value"
+            aria-invalid={invalid}
+            aria-describedby={invalid ? 'us-accent-err' : undefined}
+            spellCheck={false}
+            className={`${inputCls} w-28 font-mono ${invalid ? '!border-nexus-red' : ''}`}
+          />
+        </div>
+      </div>
+      {invalid && <p id="us-accent-err" className="mt-1.5 text-xs text-nexus-red">Use a 6-digit hex value such as #2ee6d0.</p>}
+      <p className="mt-1.5 text-xs text-muted-foreground">Colours the band of your profile card.</p>
+    </div>
+  );
+};
+
+const LinksField: React.FC<{ links: LinkDraft[]; onChange: (l: LinkDraft[]) => void }> = ({ links, onChange }) => {
+  const checked = validateLinkDrafts(links);
+  const update = (i: number, patch: Partial<LinkDraft>) => onChange(links.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  return (
+    <div>
+      <div className="flex items-center justify-between">
+        <p className={labelCls}>Links</p>
+        <span className="text-[11px] tabular-nums text-muted-foreground">{links.length}/{MAX_LINKS}</span>
+      </div>
+      <div className="space-y-2">
+        {links.map((l, i) => {
+          const bad = l.url.trim() !== '' && !validateLinkDrafts([l]).links.length;
+          return (
+            <div key={i} className="flex flex-col sm:flex-row gap-2">
+              <input
+                value={l.label}
+                onChange={e => update(i, { label: e.target.value.slice(0, LINK_LABEL_MAX) })}
+                placeholder="Label"
+                aria-label={`Link ${i + 1} label`}
+                className={`${inputCls} sm:w-40`}
+              />
+              <input
+                value={l.url}
+                onChange={e => update(i, { url: e.target.value.slice(0, 300) })}
+                placeholder="https://example.com"
+                aria-label={`Link ${i + 1} address`}
+                aria-invalid={bad}
+                inputMode="url"
+                autoCapitalize="off"
+                spellCheck={false}
+                className={`${inputCls} flex-1 min-w-0 ${bad ? '!border-nexus-red' : ''}`}
+              />
+              <button
+                type="button"
+                onClick={() => onChange(links.filter((_, j) => j !== i))}
+                aria-label={`Remove link ${i + 1}`}
+                className="w-9 h-9 flex-shrink-0 rounded-md border border-border text-muted-foreground hover:text-nexus-red hover:border-nexus-red/50 flex items-center justify-center transition-colors"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      {checked.error && links.some(l => l.url.trim()) && <p role="alert" className="mt-1.5 text-xs text-nexus-red">{checked.error}</p>}
+      <div className="mt-2 flex items-center gap-3">
+        <button
+          type="button"
+          disabled={links.length >= MAX_LINKS}
+          onClick={() => onChange([...links, { label: '', url: '' }])}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border border-primary/50 text-primary hover:bg-primary/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+        >
+          <Plus className="w-3.5 h-3.5" /> Add link
+        </button>
+        <p className="text-xs text-muted-foreground">https only. Shown as chips on your profile.</p>
+      </div>
+    </div>
+  );
+};
+
 // ------------------------------------------------------------------ MODAL
+
+// ------------------------------------------------------------ APPEARANCE + DIAGNOSTICS
+
+/** "Reduce visual effects": flat backgrounds, no animations / blur / glows. Applied immediately, saved on this device. */
+const AppearanceSection: React.FC = () => {
+  const [on, setOn] = useState(getReduceEffects);
+  return (
+    <div className="pt-4 border-t border-border">
+      <p className={labelCls}>Appearance</p>
+      <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-3">
+        <div className="min-w-0">
+          <label htmlFor="us-reduce-effects" className="block text-sm font-medium text-foreground">Reduce visual effects</label>
+          <p className="text-xs text-muted-foreground">
+            Turns off animations, blur, glows and gradients. Helps on slower computers. Saved on this device.
+          </p>
+        </div>
+        <Switch
+          id="us-reduce-effects"
+          checked={on}
+          onCheckedChange={v => { setOn(v); setReduceEffects(v); }}
+          aria-label="Reduce visual effects"
+        />
+      </div>
+    </div>
+  );
+};
+
+/** Copies a scrubbed diagnostic report (recent errors, failed requests, environment) for support. */
+const DiagnosticsSection: React.FC = () => {
+  const copyReport = async () => {
+    const ok = await copyText(buildReport());
+    if (ok) toast.success('Copied — paste it into the chat');
+    else toast.error('Could not copy the report. Please try again.');
+  };
+  return (
+    <div>
+      <p className={labelCls}>Diagnostics</p>
+      <button
+        type="button"
+        onClick={copyReport}
+        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium border border-border text-muted-foreground hover:text-primary hover:border-primary/50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+      >
+        <Copy className="w-3.5 h-3.5" />
+        Copy diagnostic report
+      </button>
+      <p className="mt-1.5 text-xs text-muted-foreground">Recent errors and technical details only. Emails and tokens are removed.</p>
+    </div>
+  );
+};
 
 interface UserSettingsModalProps {
   open: boolean;
@@ -312,6 +503,12 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
   const avatarPreview = useObjectUrl(draft.avatar.file);
   const bannerPreview = useObjectUrl(draft.banner.file);
 
+  const rich = (profile ?? {}) as RichProfile;
+  const linksDirty = useMemo(() => {
+    const checked = validateLinkDrafts(draft.links);
+    return checked.error !== null || !sameLinks(checked.links, parseStoredLinks(rich.links));
+  }, [draft.links, rich.links]);
+
   const dirty = useMemo(() => {
     if (!profile) return false;
     return (
@@ -321,9 +518,12 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
       draft.status !== profile.status ||
       draft.customStatus.trim() !== (profile.custom_status ?? '') ||
       !!draft.avatar.file || draft.avatar.removed ||
-      !!draft.banner.file || draft.banner.removed
+      !!draft.banner.file || draft.banner.removed ||
+      (normalizeAccent(draft.accent) ?? (draft.accent.trim() || null)) !== safeAccent(rich.accent_color) ||
+      linksDirty ||
+      (normalizeActivity(draft.activity) ?? '') !== (rich.activity ?? '')
     );
-  }, [draft, profile]);
+  }, [draft, profile, rich.accent_color, rich.activity, linksDirty]);
 
   const requestClose = useCallback(() => {
     if (saving) return;
@@ -356,6 +556,9 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
     const name = draft.username.trim();
     if (name.length < 2) return 'Username must be at least 2 characters.';
     if (name.length > LIMITS.username) return `Username must be at most ${LIMITS.username} characters.`;
+    if (draft.accent.trim() && !normalizeAccent(draft.accent)) return 'Accent colour must be a hex value like #2ee6d0.';
+    const checked = validateLinkDrafts(draft.links);
+    if (checked.error) return checked.error;
     return null;
   };
 
@@ -368,13 +571,19 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
     setFormError(null);
     setConfirmDiscard(false);
     try {
-      const patch: ProfileUpdate = {};
+      const patch: FullProfilePatch = {};
       const name = draft.username.trim();
       if (name !== profile.username) patch.username = name;
       if (draft.pronouns.trim() !== (profile.pronouns ?? '')) patch.pronouns = draft.pronouns.trim() || null;
       if (draft.bio.trim() !== (profile.bio ?? '')) patch.bio = draft.bio.trim() || null;
       if (draft.status !== profile.status) patch.status = draft.status;
       if (draft.customStatus.trim() !== (profile.custom_status ?? '')) patch.custom_status = draft.customStatus.trim() || null;
+
+      const accent = normalizeAccent(draft.accent);
+      if (accent !== safeAccent(rich.accent_color)) patch.accent_color = accent;
+      if (linksDirty) patch.links = validateLinkDrafts(draft.links).links;
+      const activity = normalizeActivity(draft.activity);
+      if ((activity ?? '') !== (rich.activity ?? '')) patch.activity = activity;
 
       // 1) Images first: if an upload fails, nothing is saved and the user is told why.
       if (draft.avatar.file) {
@@ -424,6 +633,9 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
     }
   };
 
+  const previewAccent = normalizeAccent(draft.accent);
+  const previewActivity = normalizeActivity(draft.activity);
+  const previewLinks = validateLinkDrafts(draft.links).links;
   const tag = profile?.discriminator ?? user?.discriminator ?? '0000';
   const shownName = draft.username.trim() || user?.username || '?';
   const avatarUrl = draft.avatar.removed ? null : avatarPreview ?? profile?.avatar_url ?? null;
@@ -507,8 +719,12 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
 
                 {/* Live preview */}
                 <div className="rounded-xl border border-border bg-nexus-darkest overflow-hidden max-w-md" aria-label="Profile preview">
-                  <div className="h-24 bg-gradient-to-r from-primary/40 to-nexus-neon/20 relative">
+                  <div
+                    className="h-24 bg-gradient-to-r from-primary/40 to-nexus-neon/20 relative"
+                    style={previewAccent ? { background: `linear-gradient(135deg, ${previewAccent}, ${previewAccent}66)` } : undefined}
+                  >
                     {bannerUrl && <img src={bannerUrl} alt="" className="absolute inset-0 w-full h-full object-cover" />}
+                    {previewAccent && <span aria-hidden className="absolute inset-x-0 bottom-0 h-1" style={{ background: previewAccent }} />}
                   </div>
                   <div className="px-4 pb-4">
                     <div className="-mt-9 flex items-end justify-between">
@@ -532,6 +748,18 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
                     {draft.pronouns.trim() && <p className="text-xs text-muted-foreground">{draft.pronouns.trim()}</p>}
                     {draft.customStatus.trim() && (
                       <p className="mt-1 text-xs text-nexus-neon break-words">{draft.customStatus.trim()}</p>
+                    )}
+                    {previewActivity && <p className="mt-1 text-xs text-foreground/80 break-words">{previewActivity}</p>}
+                    <ProfileBadges badges={rich.badges} className="mt-2" />
+                    {previewLinks.length > 0 && (
+                      <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Links">
+                        {previewLinks.map((l, i) => (
+                          <li key={i} className="inline-flex items-center gap-1 max-w-full px-2 py-1 rounded-md border text-[11px] text-foreground/90 bg-nexus-raised" style={previewAccent ? { borderColor: `${previewAccent}88` } : undefined} title={linkHost(l.url)}>
+                            <Link2 className="w-3 h-3 flex-shrink-0" />
+                            <span className="truncate">{l.label}</span>
+                          </li>
+                        ))}
+                      </ul>
                     )}
                     {draft.bio.trim() && (
                       <p className="mt-3 pt-3 border-t border-border text-xs text-foreground/90 whitespace-pre-wrap break-words">
@@ -612,6 +840,10 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
                     className={`${inputCls} resize-none`}
                   />
                 </div>
+
+                <AccentField value={draft.accent} onChange={accent => patchDraft({ accent })} />
+
+                <LinksField links={draft.links} onChange={links => patchDraft({ links })} />
               </section>
             )}
 
@@ -674,6 +906,53 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
                     )}
                   </div>
                 </div>
+
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="us-activity" className={labelCls}>Activity</label>
+                    <CharCount value={draft.activity} max={ACTIVITY_MAX} />
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 mb-2" role="group" aria-label="Activity presets">
+                    {ACTIVITY_PRESETS.map(pr => (
+                      <button
+                        key={pr}
+                        type="button"
+                        onClick={() => { patchDraft({ activity: `${pr} ` }); requestAnimationFrame(() => document.getElementById('us-activity')?.focus()); }}
+                        className="px-2.5 py-1 rounded-full border border-border text-xs text-muted-foreground hover:text-primary hover:border-primary/50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      >
+                        {pr}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="relative">
+                    <input
+                      id="us-activity"
+                      value={draft.activity}
+                      onChange={e => patchDraft({ activity: e.target.value.slice(0, ACTIVITY_MAX) })}
+                      placeholder="Playing Valorant"
+                      className={`${inputCls} pr-9`}
+                    />
+                    {draft.activity && (
+                      <button
+                        type="button"
+                        onClick={() => patchDraft({ activity: '' })}
+                        aria-label="Clear activity"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <p className="mt-1.5 text-xs text-muted-foreground">Shown under your name in member lists, profile cards and direct messages.</p>
+                </div>
+
+                <AppearanceSection />
+              </section>
+            )}
+
+            {profile && tab === 'notifications' && (
+              <section role="tabpanel" id="panel-notifications" aria-labelledby="tab-notifications" className="space-y-6 max-w-xl">
+                <NotificationSettings />
               </section>
             )}
 
@@ -712,6 +991,18 @@ const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ open, onClose }) 
                     <p className="text-sm text-foreground">{memberSince}</p>
                   </div>
                 )}
+
+                <div className="pt-4 border-t border-border">
+                  <DiagnosticsSection />
+                </div>
+
+                <div className="pt-4 border-t border-border">
+                  <SubscriptionPanel />
+                </div>
+
+                <div className="pt-4 border-t border-border">
+                  <AccountDataPanel />
+                </div>
 
                 <div className="pt-4 border-t border-border">
                   <button

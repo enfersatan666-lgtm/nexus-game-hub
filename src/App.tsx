@@ -14,6 +14,9 @@ import ResetPassword from "./pages/ResetPassword";
 import InvitePage from "./pages/InvitePage";
 import Index from "./pages/Index";
 import NotFound from "./pages/NotFound";
+import LegalPage from "./pages/legal/LegalPage";
+import { safeRedirectPath } from "@/lib/safeUrl";
+import ErrorBoundary from "@/components/system/ErrorBoundary";
 
 const queryClient = new QueryClient();
 
@@ -37,7 +40,7 @@ const AuthRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   if (isLoading) return <FullScreenLoader />;
   if (isAuthenticated) {
     const from = (location.state as { from?: string } | null)?.from;
-    return <Navigate to={from ?? '/channels'} replace />;
+    return <Navigate to={safeRedirectPath(from)} replace />;
   }
   return <>{children}</>;
 };
@@ -51,24 +54,27 @@ const AppRoutes = () => (
     <Route path="/reset-password" element={<ResetPassword />} />
     <Route path="/channels" element={<ProtectedRoute><AppLayout /></ProtectedRoute>} />
     <Route path="/invite/:code" element={<InvitePage />} />
+    <Route path="/legal/:doc" element={<LegalPage />} />
     <Route path="*" element={<NotFound />} />
   </Routes>
 );
 
 const App = () => (
-  <QueryClientProvider client={queryClient}>
-    <TooltipProvider>
-      <Toaster />
-      <Sonner />
-      <BrowserRouter>
-        <AuthProvider>
-          <AppProvider>
-            <AppRoutes />
-          </AppProvider>
-        </AuthProvider>
-      </BrowserRouter>
-    </TooltipProvider>
-  </QueryClientProvider>
+  <ErrorBoundary>
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>
+        <Toaster />
+        <Sonner />
+        <BrowserRouter>
+          <AuthProvider>
+            <AppProvider>
+              <AppRoutes />
+            </AppProvider>
+          </AuthProvider>
+        </BrowserRouter>
+      </TooltipProvider>
+    </QueryClientProvider>
+  </ErrorBoundary>
 );
 
 export default App;

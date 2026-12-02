@@ -1,7 +1,9 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
+import { Clock } from 'lucide-react';
 import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { getInitials, getAvatarColor } from '@/data/mockData';
+import RetryPanel from '@/components/system/RetryPanel';
 import {
   useMembers, canChangeRole, canKick, assignableRoles,
   ROLE_LABELS, ROLE_BADGE_CLASSES, ROLE_TEXT_CLASSES,
@@ -13,6 +15,12 @@ import {
 import { useRoles, hasAssignableRoles, type RolesApi } from '@/hooks/useRoles';
 import { MemberRolesSubmenu } from '@/components/roles/MemberRolesControls';
 import { buildMemberColorMap, highestHoistedRole, isHexColor } from '@/lib/permissionCompute';
+import { useServerPermissions } from '@/hooks/usePermissions';
+import { PERM } from '@/lib/permissionBits';
+import { useTimeouts } from '@/hooks/useModeration';
+import BanMemberDialog from '@/components/moderation/BanMemberDialog';
+import { TimeoutContextSub } from '@/components/moderation/TimeoutMenus';
+import { canModerateTarget, timeoutRemainingLabel } from '@/components/moderation/moderationUtils';
 import type { MemberWithProfile, MemberRole } from '@/types/database';
 
 const statusColors: Record<string, string> = {
@@ -37,9 +45,15 @@ interface RowProps {
   nameColor?: string;
   onChangeRole: (memberId: string, role: MemberRole) => void;
   onKick: (memberId: string) => void;
+  serverId: string | null;
+  /** Moderation (ban/timeout) allowed on this member: KICK_MEMBERS + hierarchy. */
+  canModerate: boolean;
+  timedOutUntil?: string;
+  now: number;
+  onBan: (member: MemberWithProfile) => void;
 }
 
-const MemberRow: React.FC<RowProps> = ({ member, myRole, isSelf, rolesApi, nameColor, onChangeRole, onKick }) => {
+const MemberRow: React.FC<RowProps> = ({ member, myRole, isSelf, rolesApi, nameColor, onChangeRole, onKick, serverId, canModerate, timedOutUntil, now, onBan }) => {
   const p = member.profiles;
   const username = p?.username ?? 'Unknown';
   const status = p?.status ?? 'offline';
@@ -48,7 +62,8 @@ const MemberRow: React.FC<RowProps> = ({ member, myRole, isSelf, rolesApi, nameC
     ? assignableRoles(myRole).filter(r => r !== member.role) : [];
   const kickAllowed = !isSelf && canKick(myRole, member.role);
   const rolesAllowed = hasAssignableRoles(rolesApi);
-  const hasMenu = roleChoices.length > 0 || kickAllowed || rolesAllowed;
+  const modAllowed = canModerate && !!serverId;
+  const hasMenu = roleChoices.length > 0 || kickAllowed || rolesAllowed || modAllowed;
 
   const row = (
     <div
@@ -76,6 +91,16 @@ const MemberRow: React.FC<RowProps> = ({ member, myRole, isSelf, rolesApi, nameC
           {username}
         </p>
       </div>
+      {timedOutUntil && (
+        <span
+          title={`Timed out (${timeoutRemainingLabel(timedOutUntil, now)} left)`}
+          aria-label={`${username} is timed out, ${timeoutRemainingLabel(timedOutUntil, now)} left`}
+          role="img"
+          className="text-nexus-yellow flex-shrink-0"
+        >
+          <Clock className="w-3.5 h-3.5" />
+        </span>
+      )}
       {member.role !== 'member' && (
         <span className={`text-[9px] uppercase font-semibold px-1.5 py-0.5 rounded ${ROLE_BADGE_CLASSES[member.role]}`}>
           {ROLE_LABELS[member.role]}
@@ -103,10 +128,18 @@ const MemberRow: React.FC<RowProps> = ({ member, myRole, isSelf, rolesApi, nameC
             </ContextMenuSubContent>
           </ContextMenuSub>
         )}
-        {(roleChoices.length > 0 || rolesAllowed) && kickAllowed && <ContextMenuSeparator />}
+        {(roleChoices.length > 0 || rolesAllowed) && (kickAllowed || modAllowed) && <ContextMenuSeparator />}
+        {modAllowed && serverId && (
+          <TimeoutContextSub serverId={serverId} userId={member.user_id} username={username} timedOut={!!timedOutUntil} />
+        )}
         {kickAllowed && (
           <ContextMenuItem className="text-destructive focus:text-destructive" onSelect={() => onKick(member.id)}>
             Kick {username}
+          </ContextMenuItem>
+        )}
+        {modAllowed && (
+          <ContextMenuItem className="text-destructive focus:text-destructive" onSelect={() => onBan(member)}>
+            Ban {username}
           </ContextMenuItem>
         )}
       </ContextMenuContent>
@@ -117,9 +150,14 @@ const MemberRow: React.FC<RowProps> = ({ member, myRole, isSelf, rolesApi, nameC
 const MemberSidebar: React.FC = () => {
   const { showMembersSidebar, selectedServerId } = useApp();
   const { user } = useAuth();
-  const { members, loading, myRole, changeRole, kickMember } = useMembers(showMembersSidebar ? selectedServerId : null);
+  const { members, loading, error: membersError, refetch: refetchMembers, myRole, changeRole, kickMember } = useMembers(showMembersSidebar ? selectedServerId : null);
 
   const rolesApi = useRoles(showMembersSidebar ? selectedServerId : null);
+  const perms = useServerPermissions(showMembersSidebar ? selectedServerId : null);
+  const { untilByUser, now } = useTimeouts(showMembersSidebar ? selectedServerId : null);
+  const [banTarget, setBanTarget] = useState<MemberWithProfile | null>(null);
+  const canKickPerm = !!selectedServerId && perms.can(PERM.KICK_MEMBERS);
+  const topPositionOf = (userId: string) => rolesApi.rolesOfMember(userId).reduce((m, r) => Math.max(m, r.position), 0);
   const colors = useMemo(
     () => buildMemberColorMap(rolesApi.roles, rolesApi.memberRoles),
     [rolesApi.roles, rolesApi.memberRoles],
@@ -155,7 +193,10 @@ const MemberSidebar: React.FC = () => {
       {loading && members.length === 0 && (
         <p className="text-xs text-muted-foreground px-4" role="status">Loading members…</p>
       )}
-      {!loading && members.length === 0 && (
+      {!loading && membersError && members.length === 0 && (
+        <RetryPanel compact message="We could not load the members." onRetry={() => { void refetchMembers(); }} />
+      )}
+      {!loading && !membersError && members.length === 0 && (
         <p className="text-xs text-muted-foreground px-4">No members to show</p>
       )}
 
@@ -177,10 +218,32 @@ const MemberSidebar: React.FC = () => {
               nameColor={colors.get(m.user_id)}
               onChangeRole={changeRole}
               onKick={kickMember}
+              serverId={selectedServerId}
+              canModerate={canModerateTarget({
+                canKickPerm,
+                isSelf: m.user_id === user?.id,
+                myRole,
+                targetRole: m.role,
+                myTopPosition: rolesApi.myTopPosition,
+                targetTopPosition: topPositionOf(m.user_id),
+              })}
+              timedOutUntil={untilByUser.get(m.user_id)}
+              now={now}
+              onBan={setBanTarget}
             />
           ))}
         </div>
       ))}
+
+      {banTarget && selectedServerId && (
+        <BanMemberDialog
+          open
+          onOpenChange={o => { if (!o) setBanTarget(null); }}
+          serverId={selectedServerId}
+          userId={banTarget.user_id}
+          username={banTarget.profiles?.username ?? 'this member'}
+        />
+      )}
     </aside>
   );
 };

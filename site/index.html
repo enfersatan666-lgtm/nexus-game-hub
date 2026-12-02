@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+<title>Nexus - a free, fast chat app for your community</title>
+<meta name="description" content="Nexus is a free chat app for communities: servers and roles, private channels, peer-to-peer voice, video and screen share, DMs, threads and more. Download for Windows.">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#070b0d">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="favicon.svg" alt="" width="28" height="28">Nexus</a>
+    <nav class="main" aria-label="Main">
+      <a href="#features">Features</a><a href="#updates">Updates</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <p class="eyebrow">Nexus for Windows</p>
+      <h1>A free, fast chat app <span class="grad">for your community</span></h1>
+      <p class="lead">Servers, roles and private channels. Voice, video and screen share straight between friends. Direct messages, threads and reactions. Free to use, and it updates itself.</p>
+      <div class="cta">
+        <a id="download-btn" class="btn btn-primary" href="https://github.com/enfersatan666-lgtm/nexus-game-hub/releases/latest">Download for Windows</a>
+        <a class="btn btn-ghost" href="https://github.com/enfersatan666-lgtm/nexus-game-hub">View on GitHub</a>
+      </div>
+      <p id="download-meta" class="dl-meta" aria-live="polite">Looking up the latest version...</p>
+      <p class="note">Windows 10 or 11, 64-bit. See the <a href="#smartscreen">SmartScreen note</a> before installing.</p>
+    </div>
+    <div class="mock" role="img" aria-label="Illustration of the Nexus app: server list, channel list and a chat with a message, a reaction and a voice channel bar">
+      <div class="rail" aria-hidden="true"><i></i><i class="on"></i><i></i><i></i></div>
+      <div class="chan" aria-hidden="true">
+        <b>Game Night</b>
+        <span class="on"># general</span><span># clips</span><span># lfg</span><span>Voice: Lounge</span>
+      </div>
+      <div class="chat" aria-hidden="true">
+        <div class="msg"><div class="av"></div><div><strong>Mira</strong><p>Ready for tonight? <span class="tag">@everyone</span></p><span class="react">+1 4</span></div></div>
+        <div class="msg"><div class="av b"></div><div><strong>Jax</strong><p>Sharing my screen in a sec.</p></div></div>
+        <div class="msg"><div class="av c"></div><div><strong>Noor</strong><p>Thread: map vote</p></div></div>
+        <div class="voice"><span class="dot"></span><span>Lounge - 3 connected</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="features" class="alt">
+  <div class="wrap">
+    <p class="eyebrow">Features</p>
+    <h2>Everything a community needs to talk</h2>
+    <div class="grid">
+      <div class="card"><div class="ico" aria-hidden="true">#</div><h3>Servers and roles</h3><p>Create a server, invite people, and give out roles with the permissions you choose.</p></div>
+      <div class="card"><div class="ico" aria-hidden="true">*</div><h3>Private channels</h3><p>Per-channel permissions let you open a channel to everyone or lock it to a few roles.</p></div>
+      <div class="card"><div class="ico" aria-hidden="true">&gt;</div><h3>Voice, video, screen share</h3><p>Calls go peer-to-peer between participants, so there is no media server in the middle.</p></div>
+      <div class="card"><div class="ico" aria-hidden="true">@</div><h3>DMs and group DMs</h3><p>Talk one-to-one or start a group conversation with a few friends.</p></div>
+      <div class="card"><div class="ico" aria-hidden="true">:)</div><h3>Emojis and reactions</h3><p>React to any message and add custom emojis to your server.</p></div>
+      <div class="card"><div class="ico" aria-hidden="true">&gt;&gt;</div><h3>Threads and mentions</h3><p>Keep side conversations tidy in threads and ping people or roles with mentions.</p></div>
+      <div class="card"><div class="ico" aria-hidden="true">v</div><h3>Auto-updates</h3><p>The desktop app checks for new versions and installs them for you.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="updates">
+  <div class="wrap two">
+    <div>
+      <p class="eyebrow">How updates work</p>
+      <h2>Always on the latest version</h2>
+      <p>Every change that reaches the main branch is built automatically and published as a new release on GitHub. The installed app checks for a newer release, downloads it and offers to restart. You never have to reinstall by hand.</p>
+      <p class="note">Release numbers look like <span class="mono">0.1.42</span>. The download button above always points to the newest one.</p>
+    </div>
+    <div id="smartscreen">
+      <p class="eyebrow">Windows SmartScreen</p>
+      <h2>A warning on first install</h2>
+      <div class="callout">
+        <p>Nexus is not code-signed yet, so Windows may show a blue "Windows protected your PC" window the first time.</p>
+        <ol class="steps">
+          <li>Click <strong>More info</strong>.</li>
+          <li>Click <strong>Run anyway</strong>.</li>
+        </ol>
+        <p>The source code is public on GitHub if you want to check what you install.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="pricing" class="alt">
+  <div class="wrap">
+    <p class="eyebrow">Pricing</p>
+    <h2>Free to start, extras if you want them</h2>
+    <p class="muted">Chat, servers, roles, DMs and calls are free. Paid plans only raise limits and add perks. They are not on sale yet.</p>
+    <div class="plans">
+      <div class="plan"><h3>Free <span class="badge ok">Available</span></h3><div class="price">0 EUR</div><p class="muted">Everything essential, no time limit.</p></div>
+      <div class="plan feat"><h3>Nexus Plus <span class="badge">Available soon</span></h3><div class="price">5 EUR <small>/ month</small></div><p class="muted">Sharper streams and more room.</p></div>
+      <div class="plan"><h3>Nexus Pro <span class="badge">Available soon</span></h3><div class="price">10 EUR <small>/ month</small></div><p class="muted">The highest limits and all perks.</p></div>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <caption class="muted cap-top">Plan comparison</caption>
+        <thead><tr><th scope="col">Feature</th><th scope="col">Free</th><th scope="col">Plus</th><th scope="col">Pro</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Screen share quality</th><td>720p30</td><td>1080p60</td><td>1440p60</td></tr>
+          <tr><th scope="row">Upload size</th><td>10 MB</td><td>50 MB</td><td>100 MB</td></tr>
+          <tr><th scope="row">Custom emojis</th><td>50</td><td>150</td><td>250</td></tr>
+          <tr><th scope="row">Animated avatar</th><td>No</td><td>Yes</td><td>Yes</td></tr>
+          <tr><th scope="row">Profile badge</th><td>No</td><td>Yes</td><td>Yes</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note mt-12">Prices and limits may change before paid plans launch. Nothing is charged today.</p>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap wrap-narrow">
+    <p class="eyebrow">FAQ</p>
+    <h2>Questions</h2>
+    <details><summary>Is Nexus really free?</summary><p>Yes. The core app is free. Paid plans are planned for higher limits and extras, and are not available yet.</p></details>
+    <details><summary>Which systems are supported?</summary><p>A Windows 64-bit installer is available now. The app is built with web technology and a desktop shell, so other platforms may follow.</p></details>
+    <details><summary>How do voice and video calls work?</summary><p>Calls are peer-to-peer: audio, video and screen share travel directly between participants. In a large call, quality depends on each person's connection.</p></details>
+    <details><summary>Why does Windows warn me when I install?</summary><p>The installer is not code-signed yet, so SmartScreen does not know it. Click More info, then Run anyway. See the note above.</p></details>
+    <details><summary>How do I update?</summary><p>You do not need to. The app finds new versions on its own and installs them after you confirm.</p></details>
+    <details><summary>Where is my data and who sees it?</summary><p>Accounts and messages are stored with a hosted backend. Read the <a href="legal/privacy.html">Privacy Policy</a> for the details, and the <a href="legal/terms.html">Terms</a> for the rules.</p></details>
+    <details><summary>Can I read the code?</summary><p>Yes, the project is public on <a href="https://github.com/enfersatan666-lgtm/nexus-game-hub">GitHub</a>.</p></details>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div><strong>Nexus</strong><br>A free chat app for your community.</div>
+    <nav aria-label="Legal and links">
+      <ul>
+        <li><a href="legal/terms.html">Terms</a></li>
+        <li><a href="legal/privacy.html">Privacy</a></li>
+        <li><a href="legal/guidelines.html">Community guidelines</a></li>
+        <li><a href="legal/refunds.html">Refunds</a></li>
+        <li><a href="https://github.com/enfersatan666-lgtm/nexus-game-hub">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</footer>
+<script src="app.js" defer></script>
+</body>
+</html>

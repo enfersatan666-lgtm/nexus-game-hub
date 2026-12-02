@@ -102,3 +102,40 @@ describe('custom emojis', () => {
     expect(htmlE('**:pepe: hi**').querySelector('strong img')).not.toBeNull();
   });
 });
+
+describe('mentions', () => {
+  const U = '11111111-1111-4111-8111-111111111111';
+  const R = '33333333-3333-4333-8333-333333333333';
+  const resolver = {
+    user: (id: string) => (id === U ? { name: 'Alice' } : undefined),
+    role: (id: string) => (id === R ? { name: 'Mods', color: '#ff0000' } : undefined),
+  };
+  const mount = (content: string, everyone = false) =>
+    render(<div>{renderMarkdown(content, { mentions: { resolver, currentUserId: U, everyone } })}</div>).container;
+
+  it('parses tokens into mention nodes', () => {
+    expect(parseMarkdown(`a <@${U}> <@&${R}> @everyone`).filter(n => n.type === 'mention')).toEqual([
+      { type: 'mention', kind: 'user', id: U },
+      { type: 'mention', kind: 'role', id: R },
+      { type: 'mention', kind: 'everyone', id: 'everyone' },
+    ]);
+  });
+  it('renders the current name, not the stored token', () => {
+    expect(mount(`hi <@${U}>`).textContent).toBe('hi @Alice');
+  });
+  it('colours role pills and falls back to @unknown', () => {
+    const c = mount(`<@&${R}> <@44444444-4444-4444-8444-444444444444>`);
+    const role = c.querySelector('[data-mention="role"]') as HTMLElement;
+    expect(role.textContent).toBe('@Mods');
+    expect(role.style.color).not.toBe('');
+    expect(c.querySelector('[data-mention="unknown"]')?.textContent).toBe('@unknown');
+  });
+  it('only highlights @everyone when allowed, and ignores emails', () => {
+    expect(mount('@everyone').querySelector('[data-mention="everyone"]')).toBeNull();
+    expect(mount('@everyone', true).querySelector('[data-mention="everyone"]')).not.toBeNull();
+    expect(mount('me@everyone.org', true).querySelector('[data-mention="everyone"]')).toBeNull();
+  });
+  it('does not mention inside inline code', () => {
+    expect(mount(`\`<@${U}>\``).querySelector('[data-mention]')).toBeNull();
+  });
+});

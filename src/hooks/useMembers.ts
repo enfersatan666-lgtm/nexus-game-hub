@@ -62,6 +62,7 @@ export function useMembers(serverId: string | null) {
   const { user } = useAuth();
   const [members, setMembers] = useState<MemberWithProfile[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
 
   const fetchMembers = useCallback(async () => {
     if (!serverId) { setMembers([]); return; }
@@ -69,7 +70,8 @@ export function useMembers(serverId: string | null) {
       .from('server_members')
       .select('id, server_id, user_id, role, joined_at, profiles:user_id(username, discriminator, avatar_url, status)')
       .eq('server_id', serverId);
-    if (error) { toast.error('Failed to load members'); return; }
+    if (error) { setError(true); toast.error('Failed to load members'); return; }
+    setError(false);
     setMembers((data ?? []) as unknown as MemberWithProfile[]);
   }, [serverId]);
 
@@ -136,5 +138,5 @@ export function useMembers(serverId: string | null) {
     return true;
   }, [members, myRole, user?.id]);
 
-  return { members, loading, myRole, changeRole, kickMember, refetch: fetchMembers };
+  return { members, loading, error, myRole, changeRole, kickMember, refetch: fetchMembers };
 }

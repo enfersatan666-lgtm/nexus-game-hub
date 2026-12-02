@@ -18,6 +18,20 @@
 
     <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="Nexus — Realtime chat for your squad" />
+
+    <!-- Reduce visual effects: applied before first paint (same logic as src/lib/appearance.ts) -->
+    <script>
+      (function () {
+        try {
+          var v = null;
+          try { v = localStorage.getItem('nexus-reduce-effects'); } catch (e) {}
+          var m = function (q) { return !!(window.matchMedia && window.matchMedia(q).matches); };
+          if (v === '1' || (v !== '0' && (m('(prefers-reduced-motion: reduce)') || m('(prefers-reduced-data: reduce)')))) {
+            document.documentElement.classList.add('nexus-lite');
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
 
   <body>

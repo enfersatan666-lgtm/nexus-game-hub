@@ -9,13 +9,22 @@ export interface Profile {
   status: 'online' | 'idle' | 'dnd' | 'offline';
   custom_status: string | null;
   created_at: string;
+  // 0004 / 0005 (optional: absent until the migrations are applied)
+  activity?: string | null;
+  accent_color?: string | null; // '#rrggbb'
+  links?: ProfileLink[];
+  badges?: string[]; // NOT client-writable
+  tier?: 'free' | 'plus' | 'pro'; // NOT client-writable (maintained from subscriptions)
 }
 
 export type PresenceStatus = Profile['status'];
 
 /** Colonnes de profiles modifiables par le client (cf. GRANT UPDATE dans 0001_init.sql). */
 export type ProfileUpdate = Partial<
-  Pick<Profile, 'username' | 'avatar_url' | 'banner_url' | 'bio' | 'pronouns' | 'status' | 'custom_status'>
+  Pick<
+    Profile,
+    'username' | 'avatar_url' | 'banner_url' | 'bio' | 'pronouns' | 'status' | 'custom_status' | 'activity' | 'accent_color' | 'links'
+  >
 >;
 
 export interface ServerInvite {
@@ -35,6 +44,8 @@ export interface ServerRow {
   icon_url: string | null;
   owner_id: string;
   created_at: string;
+  welcome_title?: string | null;
+  welcome_message?: string | null;
 }
 
 export type MemberRole = 'owner' | 'admin' | 'moderator' | 'member';
@@ -59,6 +70,7 @@ export interface ChannelRow {
   topic: string | null;
   position: number;
   created_at: string;
+  category_id?: string | null;
 }
 
 export interface MessageRow {
@@ -68,6 +80,11 @@ export interface MessageRow {
   content: string;
   edited: boolean;
   created_at: string;
+  reply_to?: string | null;
+  thread_root_id?: string | null;
+  mentioned_user_ids?: string[];
+  mentioned_role_ids?: string[];
+  mention_everyone?: boolean;
 }
 
 export interface MessageWithProfile extends MessageRow {
@@ -133,4 +150,38 @@ export interface ServerEmoji {
   image_url: string;
   created_by: string | null;
   created_at: string;
+}
+
+// ---------------------------------------------------------------- 0004 / 0005 (docs/schema-0004.md)
+export interface ChannelCategory { id: string; server_id: string; name: string; position: number; created_at: string }
+export interface MessageAttachment {
+  id: string; message_id: string; channel_id: string; user_id: string; url: string; file_name: string;
+  mime: string; size_bytes: number; width: number | null; height: number | null; created_at: string;
+}
+export interface ChannelRead { user_id: string; channel_id: string; last_read_at: string }
+export interface AuditLogEntry {
+  id: string; server_id: string; actor_id: string | null; action: string; target_type: string | null;
+  target_id: string | null; details: Record<string, unknown>; created_at: string;
+}
+export interface ServerBan { server_id: string; user_id: string; banned_by: string | null; reason: string | null; created_at: string }
+export interface ServerTimeout { server_id: string; user_id: string; until: string; set_by: string | null; reason: string | null; created_at: string }
+export interface MessageReport {
+  id: string; message_id: string; channel_id: string; server_id: string; reporter_id: string; reason: string;
+  status: 'open' | 'resolved' | 'dismissed'; handled_by: string | null; created_at: string;
+}
+export interface NotificationSetting {
+  user_id: string; scope_type: 'server' | 'channel'; scope_id: string; level: 'all' | 'mentions' | 'none'; muted_until: string | null;
+}
+export interface DmGroup { id: string; name: string | null; owner_id: string; created_at: string }
+export interface DmGroupMember { group_id: string; user_id: string; joined_at: string }
+export interface GroupMessage { id: string; group_id: string; sender_id: string; content: string; created_at: string }
+export interface LinkPreview { url_hash: string; url: string; title: string | null; description: string | null; image_url: string | null; site_name: string | null; fetched_at: string }
+export interface Subscription {
+  user_id: string; stripe_customer_id: string | null; stripe_subscription_id: string | null; tier: 'plus' | 'pro';
+  status: string; current_period_end: string | null; cancel_at_period_end: boolean; updated_at: string;
+}
+export interface ProfileLink { label: string; url: string }
+export interface UnreadCount { channel_id: string; unread: number; mentions: number }
+export interface SearchHit {
+  id: string; channel_id: string; user_id: string; content: string; created_at: string; username: string; avatar_url: string | null;
 }

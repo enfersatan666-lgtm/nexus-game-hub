@@ -75,6 +75,8 @@ export function fillPlaceholders(html, env = process.env) {
 
 const FONTS = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;700&display=swap';
 const LINKS = [['terms', 'Terms'], ['privacy', 'Privacy'], ['guidelines', 'Community guidelines'], ['refunds', 'Refunds']];
+// Source file name (legal/*.md) -> page slug used by the site links and by the app routes (/legal/:doc)
+const SLUGS = { 'terms-of-service': 'terms', 'privacy-policy': 'privacy', 'community-guidelines': 'guidelines', 'refund-policy': 'refunds' };
 
 function page(title, body) {
   return `<!doctype html>
@@ -125,14 +127,15 @@ function main() {
   fs.mkdirSync(path.join(dist, 'legal'), { recursive: true });
   const mds = fs.readdirSync(legalDir).filter((f) => f.endsWith('.md') && !/^readme/i.test(f));
   for (const f of mds) {
-    const name = f.replace(/\.md$/, '');
+    const base = f.replace(/\.md$/, '');
+    const name = SLUGS[base] || base;
     const body = fillPlaceholders(renderMarkdown(fs.readFileSync(path.join(legalDir, f), 'utf8')));
     const title = (/<h1>(.*?)<\/h1>/.exec(body)?.[1] || name).replace(/<[^>]*>/g, '');
     fs.writeFileSync(path.join(dist, 'legal', `${name}.html`), page(title, body));
     console.log(`legal/${name}.html`);
   }
-  const have = new Set(mds.map((f) => f.replace(/\.md$/, '')));
-  for (const [f] of LINKS) if (!have.has(f)) console.warn(`warning: legal/${f}.md missing - footer link will 404`);
+  const have = new Set(mds.map((f) => { const b = f.replace(/\.md$/, ''); return SLUGS[b] || b; }));
+  for (const [f] of LINKS) if (!have.has(f)) console.warn(`warning: legal page "${f}" missing (expected from legal/*.md) - footer link will 404`);
   const unfilled = VARS.filter((k) => !process.env[k]?.trim());
   if (unfilled.length) console.warn(`note: unset legal variables (shown as "${MISSING}"): ${unfilled.join(', ')}`);
 }

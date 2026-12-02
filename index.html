@@ -26,7 +26,7 @@
           var v = null;
           try { v = localStorage.getItem('nexus-reduce-effects'); } catch (e) {}
           var m = function (q) { return !!(window.matchMedia && window.matchMedia(q).matches); };
-          if (v === '1' || (v !== '0' && (m('(prefers-reduced-motion: reduce)') || m('(prefers-reduced-data: reduce)')))) {
+          if (v === '1' || (v !== '0' && m('(prefers-reduced-data: reduce)'))) {
             document.documentElement.classList.add('nexus-lite');
           }
         } catch (e) {}

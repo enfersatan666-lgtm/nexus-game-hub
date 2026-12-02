@@ -16,9 +16,9 @@ describe('appearance', () => {
     expect(getReduceEffects()).toBe(false);
   });
 
-  it('defaults to on for prefers-reduced-motion or prefers-reduced-data', () => {
+  it('stays off for prefers-reduced-motion (it must never flatten the UI silently), on for prefers-reduced-data', () => {
     mockMedia(['(prefers-reduced-motion: reduce)']);
-    expect(getReduceEffects()).toBe(true);
+    expect(getReduceEffects()).toBe(false);
     vi.restoreAllMocks();
     mockMedia(['(prefers-reduced-data: reduce)']);
     expect(getReduceEffects()).toBe(true);

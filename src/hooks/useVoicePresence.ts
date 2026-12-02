@@ -2,6 +2,9 @@ import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { voiceSession } from '@/components/voice/voiceSession';
 
+/** Realtime topics must be unique per hook instance: supabase-js hands back the SAME channel for a repeated topic, and removing it on unmount would silence the other instances. */
+let rtCounter = 0;
+
 export interface VoicePresenceEntry {
   channel_id: string;
   user_id: string;
@@ -30,7 +33,7 @@ export function useVoicePresence(channelId: string | null) {
   useEffect(() => {
     if (!channelId) return;
     const sub = supabase
-      .channel(`voice_presence:${channelId}`)
+      .channel(`voice_presence:${channelId}:${++rtCounter}`)
       .on('postgres_changes',
         { event: '*', schema: 'public', table: 'voice_presence', filter: `channel_id=eq.${channelId}` },
         () => { fetchParticipants(); }
@@ -67,7 +70,7 @@ export function useVoicePresenceCounts(serverId: string | null) {
   useEffect(() => {
     if (!serverId) return;
     const sub = supabase
-      .channel(`voice_presence_counts:${serverId}`)
+      .channel(`voice_presence_counts:${serverId}:${++rtCounter}`)
       .on('postgres_changes',
         { event: '*', schema: 'public', table: 'voice_presence' },
         () => { fetchCounts(); }

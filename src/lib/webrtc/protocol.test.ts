@@ -66,6 +66,7 @@ describe('parsePresenceMeta', () => {
   it('sanitises hostile peer fields', () => {
     const m = parsePresenceMeta({ userId: 'u', username: `  Admin\u202e\u0000\n  (official) ${'z'.repeat(500)}`, avatarUrl: 'javascript:alert(1)', joinedAt: Infinity });
     expect(m?.username.length).toBeLessThanOrEqual(MAX_NAME_LENGTH);
+    // eslint-disable-next-line no-control-regex
     expect(m?.username).not.toMatch(/[\u202e\u0000\n]/);
     expect(m?.avatarUrl).toBeNull();
     expect(m?.joinedAt).toBe(0);

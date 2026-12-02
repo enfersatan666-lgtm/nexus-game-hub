@@ -6,6 +6,9 @@ import { toast } from 'sonner';
 import { errorMessage } from '@/lib/errors';
 import type { ServerRow } from '@/types/database';
 
+/** Realtime topics must be unique per hook instance: supabase-js hands back the SAME channel for a repeated topic, and removing it on unmount would silence the other instances. */
+let rtCounter = 0;
+
 export function useServers() {
   const { user } = useAuth();
   const { serversVersion } = useApp();
@@ -112,7 +115,7 @@ export function useServers() {
   useEffect(() => {
     if (!userId) return;
     const sub = supabase
-      .channel('server_members_changes')
+      .channel(`server_members_changes:${++rtCounter}`)
       .on('postgres_changes',
         { event: '*', schema: 'public', table: 'server_members', filter: `user_id=eq.${userId}` },
         () => { fetchServers(); }

@@ -1,3 +1,4 @@
+import { PRIVATE_CHANNELS } from '@/lib/realtimePrivate';
 import { supabase } from '@/lib/supabase';
 import {
   CANCEL_EVENT, RING_EVENT, parseCancelMessage, parseRingMessage, userRingTopic,
@@ -10,7 +11,7 @@ export function listenForRings(
   onRing: (m: RingMessage) => void,
   onCancel: (m: CancelMessage) => void,
 ): () => void {
-  const ch = supabase.channel(userRingTopic(userId), { config: { broadcast: { self: false }, presence: { key: userId } } });
+  const ch = supabase.channel(userRingTopic(userId), { config: { broadcast: { self: false }, presence: { key: userId }, private: PRIVATE_CHANNELS } });
   ch.on('broadcast', { event: RING_EVENT }, ({ payload }) => { const m = parseRingMessage(payload); if (m) onRing(m); })
     .on('broadcast', { event: CANCEL_EVENT }, ({ payload }) => { const m = parseCancelMessage(payload); if (m) onCancel(m); })
     .subscribe(status => { if (status === 'SUBSCRIBED') void ch.track({ userId, at: Date.now() }); });
@@ -26,7 +27,7 @@ const SEND_TIMEOUT_MS = 5000;
 
 function sendToUser(target: string, event: string, payload: object, onlyOnline: boolean): Promise<SendOutcome> {
   return new Promise(resolve => {
-    const ch = supabase.channel(userRingTopic(target), { config: { broadcast: { self: false, ack: true } } });
+    const ch = supabase.channel(userRingTopic(target), { config: { broadcast: { self: false, ack: true }, private: PRIVATE_CHANNELS } });
     let finished = false;
     const finish = (r: SendOutcome) => {
       if (finished) return;

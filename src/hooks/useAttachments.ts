@@ -5,6 +5,9 @@ import {
   type MessageAttachment, type NewAttachment,
 } from '@/lib/attachments';
 
+/** Realtime topics must be unique per hook instance: supabase-js hands back the SAME channel for a repeated topic, and removing it on unmount would silence the other instances. */
+let rtCounter = 0;
+
 /**
  * Attachments of messages, shared by every message row through a tiny external store:
  *  - rows are requested lazily; all the ids asked for within ~30 ms go out in ONE `.in('message_id', ids)` query
@@ -177,7 +180,7 @@ export function useAttachmentsRealtime(channelId: string | null) {
   useEffect(() => {
     if (!channelId) return;
     const sub = supabase
-      .channel(`attachments_rt_${channelId}`)
+      .channel(`attachments_rt_${channelId}_${++rtCounter}`)
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'message_attachments', filter: `channel_id=eq.${channelId}` },

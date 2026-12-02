@@ -65,3 +65,26 @@ test.describe('user settings', () => {
     expect(text).not.toContain(USER_EMAIL);
   });
 });
+
+test.describe('privacy', () => {
+  test('"Hide message content" is off by default, persists, and logging out purges unsent drafts', async ({ page, backend }) => {
+    await backend.openApp();
+    await page.getByTitle('User settings').click();
+    const dialog = page.getByRole('dialog', { name: 'User settings' });
+    await dialog.getByRole('tab', { name: /^Notifications/ }).click();
+
+    const toggle = dialog.getByRole('switch', { name: 'Hide message content' });
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    expect(await page.evaluate(() => localStorage.getItem('nexus:notifications:hide-content'))).toBe('true');
+
+    // A draft left in the outbox (plain text in localStorage) must not survive an explicit log out.
+    await page.evaluate(() => localStorage.setItem('nexus:outbox:v1:u1', '[{"clientId":"c","channelId":"x","content":"private draft","createdAt":1}]'));
+    await dialog.getByRole('tab', { name: /^Account/ }).click();
+    await dialog.getByRole('button', { name: 'Log out' }).first().click();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('nexus:outbox:v1:u1'))).toBeNull();
+    // device preferences stay
+    expect(await page.evaluate(() => localStorage.getItem('nexus:notifications:hide-content'))).toBe('true');
+  });
+});

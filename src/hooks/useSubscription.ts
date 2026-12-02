@@ -5,6 +5,9 @@ import { useEntitlements } from '@/hooks/useEntitlements';
 import type { Tier } from '@/lib/entitlements';
 import type { PaidTier } from '@/lib/billing';
 
+/** Realtime topics must be unique per hook instance: supabase-js hands back the SAME channel for a repeated topic, and removing it on unmount would silence the other instances. */
+let rtCounter = 0;
+
 export interface SubscriptionRow {
   user_id: string;
   stripe_customer_id: string | null;
@@ -36,9 +39,9 @@ function isTauri(): boolean {
 /**
  * Open an external (Stripe) URL.
  * Web: same-tab navigation (most reliable after an await, popup blockers cannot interfere).
- * Tauri: window.open(_blank). NOTE for the shell: external URLs must be handed to the default browser
- * (tauri-plugin-opener / shell `open`, or an on_new_window handler); if that is not configured the checkout page
- * will not open. No plugin is added here.
+ * Tauri: window.open(_blank). The desktop shell (src-tauri/src/lib.rs) answers on_new_window / on_navigation by
+ * handing http(s) / mailto links to the default browser and refusing everything else, so a remote page never loads
+ * inside the app window. The location.assign fallback goes through the same on_navigation guard.
  */
 export function openExternal(url: string): void {
   if (isTauri()) {
@@ -101,7 +104,7 @@ export function useSubscription(): {
     void refetch();
     if (!userId) return;
     const channel = supabase
-      .channel(`subscription:${userId}`)
+      .channel(`subscription:${userId}:${++rtCounter}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'subscriptions', filter: `user_id=eq.${userId}` }, () => { void refetch(); })
       .subscribe();
     const onRefresh = () => { void refetch(); };

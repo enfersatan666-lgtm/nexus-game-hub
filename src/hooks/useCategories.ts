@@ -7,6 +7,9 @@ import {
   type CategoryRow, type CategoryPlacement,
 } from '@/lib/channelOrder';
 
+/** Realtime topics must be unique per hook instance: supabase-js hands back the SAME channel for a repeated topic, and removing it on unmount would silence the other instances. */
+let rtCounter = 0;
+
 /** channel_categories CRUD + realtime (contract: docs/schema-0004.md). Degrades to "no categories" if the table is missing. */
 export function useCategories(serverId: string | null) {
   const [categories, setCategories] = useState<CategoryRow[]>([]);
@@ -37,7 +40,7 @@ export function useCategories(serverId: string | null) {
   useEffect(() => {
     if (!serverId) return;
     const sub = supabase
-      .channel(`categories:${serverId}`)
+      .channel(`categories:${serverId}:${++rtCounter}`)
       .on('postgres_changes',
         { event: '*', schema: 'public', table: 'channel_categories', filter: `server_id=eq.${serverId}` },
         (payload) => {

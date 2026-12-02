@@ -5,6 +5,9 @@ import { toast } from 'sonner';
 import { nextChannelPosition, sortByPosition, applyChannelPlacements, type ChannelWithCategory, type ChannelPlacement } from '@/lib/channelOrder';
 import { registerChannelTypes } from '@/hooks/usePermissions';
 
+/** Realtime topics must be unique per hook instance: supabase-js hands back the SAME channel for a repeated topic, and removing it on unmount would silence the other instances. */
+let rtCounter = 0;
+
 type ChannelRow = ChannelWithCategory;
 
 export function useChannels(serverId: string | null) {
@@ -92,7 +95,7 @@ export function useChannels(serverId: string | null) {
   useEffect(() => {
     if (!serverId) return;
     const sub = supabase
-      .channel(`channels:${serverId}`)
+      .channel(`channels:${serverId}:${++rtCounter}`)
       .on('postgres_changes',
         { event: '*', schema: 'public', table: 'channels', filter: `server_id=eq.${serverId}` },
         (payload) => {

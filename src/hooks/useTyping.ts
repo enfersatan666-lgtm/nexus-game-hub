@@ -5,6 +5,7 @@
  *   notifyTyping()  -> call on every composer keystroke; sends at most 1 event / 3 s
  *   typingUsers     -> people (never me) who sent an event in the last 5 s
  */
+import { PRIVATE_CHANNELS } from '@/lib/realtimePrivate';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
@@ -44,7 +45,7 @@ export function useTyping(channelId: string | null): {
     readyRef.current = false;
     if (!channelId) return;
 
-    const ch = supabase.channel(`typing:${channelId}`, { config: { broadcast: { self: false } } });
+    const ch = supabase.channel(`typing:${channelId}`, { config: { broadcast: { self: false }, private: PRIVATE_CHANNELS } });
     chRef.current = ch;
     ch.on('broadcast', { event: 'typing' }, ({ payload }) => {
       const p = payload as { id?: unknown; username?: unknown } | null;

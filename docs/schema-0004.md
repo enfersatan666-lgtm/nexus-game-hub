@@ -51,3 +51,12 @@ Every new table: RLS on, realtime publication (guarded DO block), replica identi
 - `notification_settings`: max 1000 rows per user. `messages`: more than 200 mentioned users / 100 roles is rejected ('Too many mentions'; up to 50 / 20 are kept silently as before). `search_messages`: the query is cut to 100 characters.
 - Storage policies (attachments + avatars): object names may not contain `.` / `..` segments or `//`.
 - Realtime: DELETE events are not filtered by RLS (Supabase sends the primary key only). The primary keys of `dm_group_members`, `server_bans`, `server_timeouts`, `notification_settings` therefore leak who left / was unbanned to every subscriber of the table; nothing else does.
+
+## Round 2 additions
+- **Production one-shot** (header of 0004; the last block of 0004 also tries it, only when `current_database() = 'postgres'` and the setting is empty, and only logs a NOTICE if refused):
+  `alter database postgres set nexus.storage_host = 'zfeiwcidonffdghnqvhj.supabase.co';`
+  It applies to NEW connections. Without it, any `*.supabase.co` / `*.supabase.in` host is accepted.
+- **Image URLs** (`profiles.avatar_url`, `profiles.banner_url`, `servers.icon_url`, `server_emojis.image_url`): trigger `guard_image_urls` (BEFORE INSERT OR UPDATE). A value must be NULL or an `https://` URL with no whitespace, <= 2048 chars, no `user:pass@`, no port, host = `nexus.storage_host` (when set) else `*.supabase.co|in`. The check only runs when the value is inserted or CHANGES, so legacy rows stay valid and updatable on other columns. Query strings (`?v=123`) are fine.
+- `message_attachments.mime` is already restricted by CHECK to exactly the bucket's allowed_mime_types list.
+- `server_emojis`: insert / update / delete need MANAGE_EMOJIS (policies from 0003); only `name` is updatable (`^[a-z0-9_]{2,32}$`); `image_url` is insert-only and goes through the guard above.
+- Optional, NOT a migration: `supabase/optional/0006_realtime_private.sql` (Realtime Authorization policies for private channels, with apply / enable / rollback instructions in its header).

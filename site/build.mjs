@@ -105,7 +105,7 @@ ${body}
   <div><strong>Nexus</strong><br>A free chat app for your community.</div>
   <nav aria-label="Legal and links"><ul>
 ${LINKS.map(([f, t]) => `    <li><a href="${f}.html">${t}</a></li>`).join('\n')}
-    <li><a href="https://github.com/enfersatan666-lgtm/nexus-game-hub">GitHub</a></li>
+    <li><a href="https://github.com/nexus-app-fr/nexus-game-hub">GitHub</a></li>
   </ul></nav>
 </div></footer>
 </body>

@@ -700,6 +700,7 @@ const ChatArea: React.FC<ChatAreaSlots> = ({
         typingUsers={typingUsers}
         onTyping={notifyTyping}
         focusSignal={focusSignal}
+        captureTyping={!threadRootId}
         composerAccessory={composerAccessory}
         composerAboveSlot={composerAboveSlot}
         allowAttachments

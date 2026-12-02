@@ -3,19 +3,20 @@
 export const REDUCE_EFFECTS_KEY = 'nexus-reduce-effects';
 export const LITE_CLASS = 'nexus-lite';
 
-/** True when the OS / browser asks for less motion or less data. */
+/**
+ * True only when the OS / browser asks for less DATA. prefers-reduced-motion is NOT used here: many Windows PCs report it
+ * without the user knowing, and it silently flattened the whole UI (and removed the speaking ring). Motion is already
+ * toned down by the global prefers-reduced-motion rules in index.css.
+ */
 export function systemPrefersLite(): boolean {
   try {
-    return (
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
-      window.matchMedia('(prefers-reduced-data: reduce)').matches
-    );
+    return window.matchMedia('(prefers-reduced-data: reduce)').matches;
   } catch {
     return false;
   }
 }
 
-/** Stored choice when there is one, otherwise ON when the system asks for reduced motion / data. */
+/** Stored choice when there is one, otherwise ON only when the system asks for reduced data. */
 export function getReduceEffects(): boolean {
   try {
     const v = localStorage.getItem(REDUCE_EFFECTS_KEY);

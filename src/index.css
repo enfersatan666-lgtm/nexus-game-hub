@@ -445,6 +445,10 @@ html.nexus-lite .nexus-row[data-active='true'],
 html.nexus-lite [style*='box-shadow'] {
   box-shadow: none !important;
 }
+/* The speaking ring is information, not decoration: it must stay visible with reduced effects (flat ring, no glow). */
+html.nexus-lite [data-speaking='true'] {
+  box-shadow: 0 0 0 2px #2ee6d0 !important;
+}
 html.nexus-lite .nexus-input:focus,
 html.nexus-lite .nexus-input:focus-within {
   box-shadow: 0 0 0 2px hsl(var(--primary) / 0.5) !important;

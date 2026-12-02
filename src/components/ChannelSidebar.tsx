@@ -1,14 +1,16 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   Hash, Volume2, Megaphone, ChevronDown, Plus, Settings, Search, Mic, MicOff, Headphones,
-  VolumeX, PhoneOff, Users, UserPlus, X, Lock, FolderPlus,
+  VolumeX, PhoneOff, MessageSquare, Users, UserPlus, X, Lock, FolderPlus,
 } from 'lucide-react';
 import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useChannels } from '@/hooks/useChannels';
 import RetryPanel from '@/components/system/RetryPanel';
-import { useVoicePresenceCounts, joinVoiceChannel, leaveVoiceChannel } from '@/hooks/useVoicePresence';
+import { useVoicePresenceCounts, leaveVoiceChannel } from '@/hooks/useVoicePresence';
 import VoiceParticipants from '@/components/voice/VoiceParticipants';
+import { VoiceRowActions } from '@/components/voice/VoiceChannelUi';
+import { useVoiceActions } from '@/components/voice/useVoiceActions';
 import { getInitials, getAvatarColor } from '@/data/mockData';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -140,6 +142,7 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
   const [settingsChannelId, setSettingsChannelId] = useState<string | null>(null);
   const { counts: voiceCounts } = useVoicePresenceCounts(selectedServerId);
   const { muted, deafened, toggleMute, toggleDeafen } = useVoiceControls();
+  const voiceActions = useVoiceActions();
   const [serverMeta, setServerMeta] = useState<{ id: string; name: string; welcomeTitle: string | null; welcomeMessage: string | null } | null>(null);
   const serverName = serverMeta && serverMeta.id === selectedServerId ? serverMeta.name : '';
   const [searchOpen, setSearchOpen] = useState(false);
@@ -275,14 +278,8 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
   const handleJoinVoice = async (ch: ChannelRow) => {
     if (!authUser) return;
     if (activeVoiceChannelId !== ch.id && !perms.channel(ch.id).can(PERM.CONNECT)) return;
-    if (activeVoiceChannelId === ch.id) {
-      await leaveVoiceChannel(authUser.id);
-      setActiveVoiceChannel(null);
-    } else {
-      await joinVoiceChannel(ch.id, authUser.id, displayName, currentUserProfile?.avatar_url ?? null);
-      setActiveVoiceChannel(ch.id);
-      setSelectedChannel(ch.id);
-    }
+    if (activeVoiceChannelId === ch.id) await voiceActions.leave();
+    else await voiceActions.join(ch.id);
   };
 
   const openCreate = (type: ChannelType, categoryId: string | null = null) => {
@@ -351,34 +348,57 @@ const ChannelSidebar: React.FC<ChannelSidebarProps> = ({ onOpenSettings, onOpenS
   const renderChannel = (ch: ChannelWithCategory): React.ReactNode => {
     if (ch.type === 'voice') {
       const isActive = activeVoiceChannelId === ch.id;
+      const isSelected = selectedChannelId === ch.id;
       const count = voiceCounts[ch.id] ?? 0;
       const canConnect = perms.channel(ch.id).can(PERM.CONNECT);
       const blocked = !isActive && !canConnect;
+      // The channel you are looking at never shows a badge
+      const vu = isSelected ? undefined : unreadByChannel[ch.id];
+      const vUnread = vu?.unread ?? 0;
+      const vMentions = vu?.mentions ?? 0;
+      // Row buttons never nest: the actions sit next to the row button, and the manage gear (right-1.5) stays clear
       return (
         <>
           <ChannelRowShell channel={ch} {...shellProps}>
-            <button
-              onClick={() => handleJoinVoice(ch)}
-              disabled={blocked}
-              title={blocked ? 'You do not have permission to connect to this channel' : undefined}
-              data-active={isActive}
-              className={`nexus-row group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm ${canManageChannels ? 'pr-8' : ''} ${blocked ? 'opacity-50 cursor-not-allowed' : ''} ${isActive ? 'font-medium' : 'text-muted-foreground hover:text-foreground'}`}
-            >
-              <ChannelIcon type={ch.type} className={`w-4 h-4 flex-shrink-0 ${isActive ? 'text-primary' : ''}`} />
-              <span className="truncate flex-1 text-left">{ch.name}</span>
-              {(isPrivate(ch.id) || blocked) && <Lock className="w-3 h-3 flex-shrink-0 text-muted-foreground" aria-label={blocked ? 'No permission to connect' : 'Private channel'} />}
-              {isActive && <span className="w-1.5 h-1.5 rounded-full bg-primary animate-nexus-glow-pulse flex-shrink-0" />}
-              {count > 0 && (
-                <span className="flex items-center gap-0.5 nexus-mono text-[10px] text-muted-foreground">
-                  <Users className="w-3 h-3" />{count}
+            <div className="relative group/vrow">
+              <button
+                onClick={() => handleJoinVoice(ch)}
+                disabled={blocked}
+                title={blocked ? 'You do not have permission to connect to this channel' : undefined}
+                data-active={isActive || isSelected}
+                aria-current={isSelected ? 'page' : undefined}
+                className={`nexus-row group w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm ${canManageChannels ? 'pr-8' : ''} ${blocked ? 'opacity-50 cursor-not-allowed' : ''} ${isActive || isSelected ? 'font-medium' : vUnread > 0 ? 'font-semibold text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+              >
+                <ChannelIcon type={ch.type} className={`w-4 h-4 flex-shrink-0 ${isActive || isSelected ? 'text-primary' : ''}`} />
+                <span className="truncate flex-1 text-left">{ch.name}</span>
+                {(isPrivate(ch.id) || blocked) && <Lock className="w-3 h-3 flex-shrink-0 text-muted-foreground" aria-label={blocked ? 'No permission to connect' : 'Private channel'} />}
+                {isActive && <span className="w-1.5 h-1.5 rounded-full bg-primary animate-nexus-glow-pulse flex-shrink-0" />}
+                <span className="flex items-center gap-1.5 transition-opacity group-hover/vrow:opacity-0 group-focus-within/vrow:opacity-0 [@media(hover:none)]:hidden">
+                  {(vUnread > 0 || vMentions > 0) && (
+                    <span className={`flex items-center gap-0.5 nexus-mono text-[10px] ${vMentions > 0 ? 'text-nexus-red' : 'text-foreground'}`}>
+                      <MessageSquare className="w-3 h-3" aria-hidden="true" />
+                      {vMentions > 0 ? vMentions : vUnread}
+                      <span className="sr-only">unread in text chat</span>
+                    </span>
+                  )}
+                  {count > 0 && (
+                    <span className="flex items-center gap-0.5 nexus-mono text-[10px] text-muted-foreground">
+                      <Users className="w-3 h-3" />{count}
+                    </span>
+                  )}
                 </span>
-              )}
-              {!blocked && (
-                <span className={`nexus-tag !text-[9px] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity ${isActive ? '!text-nexus-red' : '!text-primary'}`}>
-                  {isActive ? 'Leave' : 'Join'}
-                </span>
-              )}
-            </button>
+              </button>
+              <VoiceRowActions
+                channelName={ch.name}
+                connected={isActive}
+                canConnect={canConnect}
+                unread={vUnread}
+                mentions={vMentions}
+                offsetClass={canManageChannels ? 'right-8' : 'right-1.5'}
+                onToggleVoice={() => handleJoinVoice(ch)}
+                onOpenChat={() => setSelectedChannel(ch.id)}
+              />
+            </div>
           </ChannelRowShell>
           <VoiceParticipants channelId={ch.id} />
         </>

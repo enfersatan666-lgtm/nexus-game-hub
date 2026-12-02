@@ -1,5 +1,6 @@
 import { cssUrl } from '@/lib/safeUrl';
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { Edit, LogOut, Copy, Server, X, Link2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useApp } from '@/contexts/AppContext';
@@ -55,7 +56,8 @@ const UserProfilePanel: React.FC<UserProfilePanelProps> = ({ isOpen, onClose, on
 
   const actionClass = 'w-full flex items-center gap-3 px-3 py-2.5 text-sm text-foreground hover:bg-primary/10 hover:text-primary rounded-xl transition-colors nexus-press group';
 
-  return (
+  // Rendered in a portal on <body>: inside the sidebar the fixed panel was clipped and painted under the chat card.
+  const ui = (
     <>
       {/* Overlay */}
       <div
@@ -232,6 +234,7 @@ const UserProfilePanel: React.FC<UserProfilePanelProps> = ({ isOpen, onClose, on
       </div>
     </>
   );
+  return typeof document === 'undefined' ? ui : createPortal(ui, document.body);
 };
 
 export default UserProfilePanel;

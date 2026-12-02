@@ -3,7 +3,7 @@ import {
   isMuted, isMutedForever, muteUntil, muteLabel, resolveLevel, settingKey, sanitizeBody, stripMarkdown,
   replaceMentionTokens, channelTitle, isMentionOfMe, shouldNotifyChannelMessage, shouldNotifyDirect,
   NotificationThrottle, getPermissionState, requestPermission, showNotification, isTauriRuntime,
-  readGlobalEnabled, writeGlobalEnabled, MUTE_FOREVER_ISO,
+  readGlobalEnabled, writeGlobalEnabled, MUTE_FOREVER_ISO, HIDDEN_BODY, HIDDEN_TITLE, readHideContent, redactNotification, writeHideContent,
   type SettingsMap, type NotifierDeps, type NotificationSetting,
 } from './notifications';
 
@@ -247,5 +247,34 @@ describe('global enabled flag', () => {
     const bad = { getItem: () => { throw new Error('x'); }, setItem: () => { throw new Error('x'); } };
     expect(readGlobalEnabled(bad)).toBe(true);
     expect(() => writeGlobalEnabled(false, bad)).not.toThrow();
+  });
+});
+
+describe('hide content (lock screen privacy)', () => {
+  const store = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); } }; };
+  it('is off by default and persisted', () => {
+    const st = store();
+    expect(readHideContent(st)).toBe(false);
+    writeHideContent(true, st);
+    expect(readHideContent(st)).toBe(true);
+  });
+  it('replaces sender, channel and text by a generic notice', () => {
+    expect(redactNotification({ title: 'alice in #secret-project', body: 'the password is hunter2' })).toEqual({ title: HIDDEN_TITLE, body: HIDDEN_BODY });
+  });
+  it('showNotification hands the system only the generic text when hidden', async () => {
+    const sendNotification = vi.fn();
+    const deps: NotifierDeps = {
+      isTauri: () => true, getWebNotification: () => undefined,
+      loadTauri: async () => ({ isPermissionGranted: async () => true, requestPermission: async () => 'granted' as const, sendNotification }),
+    };
+    await showNotification({ title: 'alice in #secret', body: 'meet at 9, door code 4242' }, undefined, deps, true);
+    expect(sendNotification).toHaveBeenCalledWith({ title: HIDDEN_TITLE, body: HIDDEN_BODY });
+    await showNotification({ title: 'alice in #secret', body: 'hello' }, undefined, deps, false);
+    expect(sendNotification).toHaveBeenLastCalledWith({ title: 'alice in #secret', body: 'hello' });
+  });
+  it('bounds the work done on a huge message', () => {
+    const t = performance.now();
+    expect(sanitizeBody('['.repeat(200_000)).length).toBeLessThanOrEqual(101);
+    expect(performance.now() - t).toBeLessThan(1000);
   });
 });

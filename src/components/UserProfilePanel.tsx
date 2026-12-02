@@ -1,3 +1,4 @@
+import { cssUrl } from '@/lib/safeUrl';
 import React, { useState, useEffect } from 'react';
 import { Edit, LogOut, Copy, Server, X, Link2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -79,8 +80,8 @@ const UserProfilePanel: React.FC<UserProfilePanelProps> = ({ isOpen, onClose, on
           <div
             className="h-[120px] relative nexus-grain"
             style={{
-              background: profile?.banner_url
-                ? `url(${profile.banner_url}) center/cover`
+              background: cssUrl(profile?.banner_url)
+                ? `${cssUrl(profile?.banner_url)} center/cover`
                 : accent
                   ? `linear-gradient(135deg, ${accent}, ${accent}66)`
                   : 'linear-gradient(135deg, hsl(var(--primary) / 0.9), hsl(var(--nexus-violet) / 0.85))',

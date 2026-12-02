@@ -20,6 +20,8 @@ export const DEFAULT_LEVEL: NotificationLevel = 'mentions';
 /** Sentinel stored in muted_until for "until I unmute". */
 export const MUTE_FOREVER_ISO = '9999-12-31T00:00:00.000Z';
 export const BODY_MAX_CHARS = 100;
+/** Raw characters examined to build a body (markdown can shrink the text, a message holds at most 4000). */
+export const BODY_INPUT_MAX = 1000;
 export const THROTTLE_WINDOW_MS = 5000;
 export const GLOBAL_ENABLED_KEY = 'nexus:notifications:enabled';
 
@@ -112,7 +114,8 @@ export function stripMarkdown(text: string): string {
 
 /** Notification body: mentions neutralised, markdown stripped, whitespace collapsed, max 100 chars. */
 export function sanitizeBody(content: string, max = BODY_MAX_CHARS): string {
-  const clean = stripMarkdown(replaceMentionTokens(content)).replace(/\s+/g, ' ').trim();
+  // Only the first characters can reach the notification: bound the work done by the (non-trivial) regexes
+  const clean = stripMarkdown(replaceMentionTokens(content.slice(0, BODY_INPUT_MAX))).replace(/\s+/g, ' ').trim();
   const chars = Array.from(clean);
   if (chars.length <= max) return clean;
   return chars.slice(0, max).join('').trimEnd() + '…';
@@ -284,6 +287,30 @@ export interface NotifierDeps {
   getWebNotification: () => WebNotificationLike | undefined;
 }
 
+/** Privacy: when on, notifications never show who wrote or what (lock screen / screen sharing safe). */
+export const HIDE_CONTENT_KEY = 'nexus:notifications:hide-content';
+export const HIDDEN_TITLE = 'Nexus';
+export const HIDDEN_BODY = 'You have a new message';
+
+export function readHideContent(storage?: Pick<Storage, 'getItem'>): boolean {
+  try {
+    return (storage ?? window.localStorage).getItem(HIDE_CONTENT_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function writeHideContent(value: boolean, storage?: Pick<Storage, 'setItem'>): void {
+  try {
+    (storage ?? window.localStorage).setItem(HIDE_CONTENT_KEY, value ? 'true' : 'false');
+  } catch { /* ignore */ }
+}
+
+/** Generic notification text: no sender, no channel / conversation name, no message excerpt. */
+export function redactNotification<T extends ThrottleItem>(item: T): T {
+  return { ...item, title: HIDDEN_TITLE, body: HIDDEN_BODY };
+}
+
 export function isTauriRuntime(w: { __TAURI_INTERNALS__?: unknown } | undefined = typeof window === 'undefined' ? undefined : (window as never)): boolean {
   return !!w && typeof w.__TAURI_INTERNALS__ !== 'undefined';
 }
@@ -331,7 +358,9 @@ export async function showNotification(
   item: ThrottleItem & { tag?: string },
   onClick?: () => void,
   deps: NotifierDeps = defaultNotifierDeps,
+  hideContent: boolean = item.tag === 'nexus-test' ? false : readHideContent(),
 ): Promise<boolean> {
+  if (hideContent) item = redactNotification(item);
   try {
     if (deps.isTauri()) {
       const api = await deps.loadTauri();

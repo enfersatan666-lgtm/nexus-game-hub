@@ -7,8 +7,10 @@ import { useVoiceSession } from '@/components/voice/useVoiceSession';
 import { voiceSession } from '@/components/voice/voiceSession';
 import { useGroupConversations } from '@/hooks/useGroupDMs';
 import {
-  RING_TTL_MS, groupSelectionId, isCallRoom, isFreshRing, ringTargetsMe, type RingMessage,
+  RING_TTL_MS, createRingLimiter, groupSelectionId, isCallRoom, isFreshRing, ringTargetsMe, type RingMessage,
 } from '@/lib/webrtc/dmCall';
+import { supabase } from '@/lib/supabase';
+import { verifyRingCaller } from './ringTrust';
 import { enterCallRoom, leaveCall, type CallSelf } from './callActions';
 import { IncomingCallToast } from './IncomingCallToast';
 import { listenForRings } from './ringTransport';
@@ -59,6 +61,7 @@ export function useCallBridge() {
   const ctx = useRef({ app, groups, user, profile: app.currentUserProfile });
   ctx.current = { app, groups, user, profile: app.currentUserProfile };
   const ringFrom = useRef(new Map<string, string>()); // room -> caller id of the live ring toast
+  const limiter = useRef(createRingLimiter()).current;
 
   const selfOf = (): CallSelf | null => {
     const { user: u, profile } = ctx.current;
@@ -84,13 +87,28 @@ export function useCallBridge() {
         if (!isFreshRing(ring, Date.now()) || !ringTargetsMe(ring, uid, myGroups)) return;
         if (ringFrom.current.has(ring.room)) return; // already ringing
         if (ring.room === voiceSession.channelId) return; // already in that call
+        if (!limiter.allow(ring, Date.now(), ringFrom.current.size)) return; // spam / replay
         const id = ringToastId(ring.room);
-        ringFrom.current.set(ring.room, ring.from.id);
-        const done = () => { ringFrom.current.delete(ring.room); toast.dismiss(id); };
-        toast.custom(
-          () => <IncomingCallToast ring={ring} onAccept={() => { done(); void accept(ring); }} onDecline={done} />,
-          { id, duration: RING_TTL_MS, onAutoClose: () => ringFrom.current.delete(ring.room), onDismiss: () => ringFrom.current.delete(ring.room) },
-        );
+        ringFrom.current.set(ring.room, ring.from.id); // reserved while the caller is being verified
+        const group = ring.kind === 'group' ? ctx.current.groups.find(g => g.id === ring.groupId) : undefined;
+        const members = group?.members.map(m => m.user_id);
+        void verifyRingCaller(supabase, uid, ring, members).then(caller => {
+          if (!caller || ringFrom.current.get(ring.room) !== ring.from.id) {
+            if (!caller) ringFrom.current.delete(ring.room);
+            return;
+          }
+          // Identity shown to the user comes from the database, never from the broadcast payload.
+          const trusted: RingMessage = {
+            ...ring,
+            from: { id: caller.id, username: caller.username, avatarUrl: caller.avatarUrl },
+            groupName: group ? group.name : null,
+          };
+          const done = () => { ringFrom.current.delete(ring.room); toast.dismiss(id); };
+          toast.custom(
+            () => <IncomingCallToast ring={trusted} onAccept={() => { done(); void accept(trusted); }} onDecline={done} />,
+            { id, duration: RING_TTL_MS, onAutoClose: () => ringFrom.current.delete(ring.room), onDismiss: () => ringFrom.current.delete(ring.room) },
+          );
+        });
       },
       cancel => {
         if (ringFrom.current.get(cancel.room) !== cancel.from) return;

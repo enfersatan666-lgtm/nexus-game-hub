@@ -12,6 +12,9 @@ type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-exp
 const reply = (status: number, body: Obj) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
+const LIVE = new Set(['active', 'trialing', 'past_due']);
+const MAX_BODY_BYTES = 512 * 1024; // Stripe events are a few KB; refuse to buffer anything big before the signature is checked
+
 async function resolveUserId(admin: ReturnType<typeof adminClient>, sub: Obj, hint?: string | null): Promise<string | null> {
   const fromMeta = sub.metadata?.supabase_user_id ?? hint;
   if (isUuid(fromMeta)) return fromMeta;
@@ -32,15 +35,38 @@ async function syncSubscription(admin: ReturnType<typeof adminClient>, sub: Obj,
     console.warn(`[stripe-webhook] ignored subscription ${String(sub.id)}: unmapped user or price`);
     return 'ignored';
   }
+  // One row per user. If the user has a DIFFERENT subscription on file that is still live, an event about an
+  // ended / unpaid one (e.g. the duplicate created by a second checkout tab, then cancelled) must not downgrade them.
+  const { data: current } = await admin.from('subscriptions')
+    .select('stripe_subscription_id,status').eq('user_id', row.user_id).maybeSingle();
+  if (current && current.stripe_subscription_id !== row.stripe_subscription_id
+      && LIVE.has(String(current.status)) && !LIVE.has(row.status)) {
+    console.warn(`[stripe-webhook] ignored ${row.stripe_subscription_id} (${row.status}): user already has live ${current.stripe_subscription_id}`);
+    return 'superseded';
+  }
+  if (current && current.stripe_subscription_id !== row.stripe_subscription_id && LIVE.has(String(current.status)) && LIVE.has(row.status)) {
+    // Two live subscriptions = the customer is being charged twice. Last event wins in the DB; flag it for the operator.
+    console.warn(`[stripe-webhook] DUPLICATE live subscriptions for user ${row.user_id}: ${current.stripe_subscription_id} and ${row.stripe_subscription_id} - refund / cancel one in Stripe`);
+  }
   const { error } = await admin.from('subscriptions').upsert(row, { onConflict: 'user_id' });
-  if (error) throw new Error(`upsert failed: ${error.message}`);
+  if (error) {
+    // 23503 = foreign key: the account was deleted meanwhile. Retrying will never succeed: acknowledge.
+    if (error.code === '23503') {
+      console.warn(`[stripe-webhook] ignored ${row.stripe_subscription_id}: user ${row.user_id} no longer exists - cancel the subscription in Stripe`);
+      return 'orphan';
+    }
+    throw new Error(`upsert failed: ${error.message}`);
+  }
   return 'synced';
 }
 
 Deno.serve(async (req: Request) => {
   if (req.method !== 'POST') return reply(405, { error: 'method_not_allowed' });
 
+  const declared = Number(req.headers.get('content-length') ?? '0');
+  if (declared > MAX_BODY_BYTES) return reply(413, { error: 'payload_too_large' });
   const rawBody = await req.text();
+  if (rawBody.length > MAX_BODY_BYTES) return reply(413, { error: 'payload_too_large' });
   const check = await verifyStripeSignature(rawBody, req.headers.get('Stripe-Signature'), Deno.env.get('STRIPE_WEBHOOK_SECRET'));
   if (!check.ok) {
     console.warn(`[stripe-webhook] rejected: ${check.reason}`);

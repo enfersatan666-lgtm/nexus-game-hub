@@ -26,17 +26,59 @@ const MAX_MESSAGE_LENGTH = 500;
 
 // ------------------------------------------------------------------ scrubbing
 
-const SCRUB_RULES: [RegExp, string][] = [
+const KEY_RULES: [RegExp, string][] = [
   [/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]'],
   [/\b(?:sb_publishable_|sb_secret_|sk_(?:live_|test_)?|whsec_)[A-Za-z0-9_-]+/g, '[redacted-key]'],
   [/\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, '[redacted-token]'],
   [/\b[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[redacted-token]'],
-  [/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, '[redacted-email]'],
 ];
 
-/** Masks emails, JWT-like tokens, `sb_publishable_` / `sk_` / `whsec_` keys and Bearer credentials. UUIDs are kept. */
+const OTHER_RULES: [RegExp, string][] = [
+  // invitation links / codes
+  [/\/invite\/[A-Za-z0-9_-]+/gi, '/invite/[code]'],
+  // credentials in query strings or form bodies: ?access_token=..., password=..., apikey=...
+  [/\b(access_token|refresh_token|id_token|token|apikey|api_key|password|passwd|secret|code_verifier|otp)=(?!\[redacted)[^&\s"']+/gi, '$1=[redacted]'],
+  // ... and in JSON: "refresh_token":"..."
+  [/"(access_token|refresh_token|id_token|token|apikey|api_key|password|secret)"\s*:\s*"[^"]*"/gi, '"$1":"[redacted]"'],
+  // PostgREST / Postgres error details echo row values (message text, names...): keep the error, drop the data
+  [/(Failing row contains|Key) \([^)]*\)(=\([^)]*\))?/gi, '$1 ([redacted])'],
+  [/\bdetails"?\s*[:=]\s*"[^"]{0,400}"/gi, 'details: "[redacted]"'],
+];
+
+/** Longest text scrub() works on: the patterns are not all linear, so hostile input must not reach them unbounded. */
+export const MAX_SCRUB_INPUT = 8000;
+
+const EMAIL_LOCAL = /[A-Za-z0-9._%+-]/;
+const EMAIL_DOMAIN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/;
+
+/** Linear-time e-mail masking (a single regex with an unbounded local part is quadratic on long words). */
+function maskEmails(text: string): string {
+  let at = text.indexOf('@');
+  if (at === -1) return text;
+  let out = '';
+  let last = 0;
+  while (at !== -1) {
+    let start = at;
+    while (start > last && at - start < 64 && EMAIL_LOCAL.test(text[start - 1])) start -= 1;
+    const domain = start < at ? EMAIL_DOMAIN.exec(text.slice(at + 1, at + 256)) : null;
+    if (domain) {
+      out += `${text.slice(last, start)}[redacted-email]`;
+      last = at + 1 + domain[0].length;
+      at = text.indexOf('@', last);
+    } else {
+      at = text.indexOf('@', at + 1);
+    }
+  }
+  return out + text.slice(last);
+}
+
+/** Masks emails, JWT-like tokens, `sb_publishable_` / `sk_` / `whsec_` keys, Bearer credentials, invite codes and `token=` style secrets. UUIDs are kept. */
 export function scrub(text: string): string {
-  return SCRUB_RULES.reduce((acc, [re, rep]) => acc.replace(re, rep), text);
+  let t = text.length > MAX_SCRUB_INPUT ? `${text.slice(0, MAX_SCRUB_INPUT)} [truncated]` : text;
+  for (const [re, rep] of KEY_RULES) t = t.replace(re, rep);
+  t = maskEmails(t);
+  for (const [re, rep] of OTHER_RULES) t = t.replace(re, rep);
+  return t;
 }
 
 /** Path only (no query, no hash); invitation codes and similar secrets in the path are masked. */
@@ -48,7 +90,9 @@ export function safePath(pathname: string): string {
 /** Request URL reduced to its path, without origin, query string or hash. Never throws. */
 export function pathOfUrl(input: string): string {
   try {
-    return new URL(input, 'http://localhost').pathname;
+    // Storage object paths hold user ids and file names: keep only the bucket
+    return new URL(input, 'http://localhost').pathname
+      .replace(/^(\/storage\/v1\/object\/(?:public\/|sign\/|authenticated\/)?[^/]+)\/.+$/, '$1/[path]');
   } catch {
     return safePath(input);
   }
@@ -59,7 +103,7 @@ export function pathOfUrl(input: string): string {
 const buffer: DiagEvent[] = [];
 
 export function recordEvent(kind: DiagKind, message: string, t: number = Date.now()): void {
-  buffer.push({ t, kind, message: scrub(String(message)).slice(0, MAX_MESSAGE_LENGTH) });
+  buffer.push({ t, kind, message: scrub(String(message).slice(0, MAX_MESSAGE_LENGTH * 4)).slice(0, MAX_MESSAGE_LENGTH) });
   if (buffer.length > DIAGNOSTICS_CAPACITY) buffer.splice(0, buffer.length - DIAGNOSTICS_CAPACITY);
 }
 
@@ -170,7 +214,8 @@ export function buildReport(ctx: Partial<ReportContext> = {}, events: readonly D
   ];
   if (events.length === 0) lines.push('  (none)');
   for (const ev of events) lines.push(`  ${new Date(ev.t).toISOString()} [${ev.kind}] ${ev.message}`);
-  return scrub(lines.join('\n'));
+  // Per line: every event is already scrubbed, and the patterns must never see one 50k-character blob
+  return lines.map(l => scrub(l)).join('\n');
 }
 
 /** Copies text to the clipboard, falling back to a hidden textarea + execCommand. Resolves true on success. */

@@ -17,7 +17,9 @@
         "height": 800,
         "minWidth": 940,
         "minHeight": 500,
-        "resizable": true
+        "resizable": true,
+        "label": "main",
+        "create": false
       }
     ],
     "security": {
@@ -32,7 +34,8 @@
         "frame-src": "'none'",
         "worker-src": "'self' blob:",
         "object-src": "'none'",
-        "base-uri": "'self'"
+        "base-uri": "'self'",
+        "form-action": "'self'"
       }
     }
   },

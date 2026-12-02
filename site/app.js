@@ -2,6 +2,8 @@
 (function () {
   var API = 'https://api.github.com/repos/enfersatan666-lgtm/nexus-game-hub/releases/latest';
   var KEY = 'nexus-latest-release-v1';
+  // only ever link to a release asset of this repository (the API response and sessionStorage are not trusted)
+  var SAFE_URL = /^https:\/\/github\.com\/enfersatan666-lgtm\/nexus-game-hub\/releases\/download\//;
   var btn = document.getElementById('download-btn');
   var meta = document.getElementById('download-meta');
   if (!btn || !meta) return;
@@ -9,7 +11,7 @@
   function pick(rel) {
     var assets = (rel && rel.assets) || [];
     for (var i = 0; i < assets.length; i++) {
-      if (/x64-setup\.exe$/i.test(assets[i].name)) {
+      if (/x64-setup\.exe$/i.test(assets[i].name) && SAFE_URL.test(assets[i].browser_download_url || '')) {
         return { tag: rel.tag_name, date: rel.published_at, url: assets[i].browser_download_url, size: assets[i].size };
       }
     }
@@ -31,7 +33,7 @@
 
   var cached = null;
   try { cached = JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch (e) {}
-  if (cached && cached.url) { show(cached); return; }
+  if (cached && typeof cached.url === 'string' && SAFE_URL.test(cached.url)) { show(cached); return; }
 
   if (!window.fetch) { fallback(); return; }
   fetch(API, { headers: { Accept: 'application/vnd.github+json' } })

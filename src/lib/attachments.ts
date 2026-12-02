@@ -4,6 +4,8 @@
  */
 
 /** Bucket created by migration 0004 (public read, writes limited to the `${uid}/` folder). */
+import { safeAttachmentUrl } from '@/lib/safeUrl';
+
 export const ATTACHMENTS_BUCKET = 'attachments';
 /** The database trigger refuses an 11th attachment. */
 export const MAX_ATTACHMENTS = 10;
@@ -60,6 +62,36 @@ export interface MessageAttachment {
   width: number | null;
   height: number | null;
   created_at: string;
+}
+
+const asId = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 && v.length <= 80 ? v : null);
+const asDim = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 20000 ? Math.round(v) : null);
+
+/**
+ * Untrusted row of message_attachments -> row safe to render, or null. Any member can insert arbitrary text in these
+ * columns, so: the URL must be one of OUR public attachment URLs (no javascript:, no third-party tracker), the file
+ * name loses bidi / control characters (extension spoofing), an unknown mime becomes a plain download card,
+ * dimensions and size are bounded numbers.
+ */
+export function sanitizeAttachmentRow(raw: unknown, origin?: string | null): MessageAttachment | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const r = raw as Record<string, unknown>;
+  const id = asId(r.id);
+  const messageId = asId(r.message_id);
+  const url = origin === undefined ? safeAttachmentUrl(r.url) : safeAttachmentUrl(r.url, origin);
+  if (!id || !messageId || !url) return null;
+  const mime = typeof r.mime === 'string' ? (MIME_ALIASES[r.mime.toLowerCase()] ?? r.mime.toLowerCase()) : '';
+  const size = typeof r.size_bytes === 'number' && Number.isFinite(r.size_bytes) && r.size_bytes >= 0 ? r.size_bytes : 0;
+  return {
+    id, message_id: messageId, url,
+    channel_id: typeof r.channel_id === 'string' ? r.channel_id : '',
+    user_id: typeof r.user_id === 'string' ? r.user_id : '',
+    file_name: displayFileName(typeof r.file_name === 'string' ? r.file_name : 'file'),
+    mime: isAllowedMime(mime) ? mime : 'application/octet-stream',
+    size_bytes: size,
+    width: asDim(r.width), height: asDim(r.height),
+    created_at: typeof r.created_at === 'string' ? r.created_at : '',
+  };
 }
 
 /** An uploaded file waiting for its message row (everything but ids that only exist after the insert). */

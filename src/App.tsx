@@ -15,6 +15,7 @@ import InvitePage from "./pages/InvitePage";
 import Index from "./pages/Index";
 import NotFound from "./pages/NotFound";
 import LegalPage from "./pages/legal/LegalPage";
+import { safeRedirectPath } from "@/lib/safeUrl";
 import ErrorBoundary from "@/components/system/ErrorBoundary";
 
 const queryClient = new QueryClient();
@@ -39,7 +40,7 @@ const AuthRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   if (isLoading) return <FullScreenLoader />;
   if (isAuthenticated) {
     const from = (location.state as { from?: string } | null)?.from;
-    return <Navigate to={from ?? '/channels'} replace />;
+    return <Navigate to={safeRedirectPath(from)} replace />;
   }
   return <>{children}</>;
 };

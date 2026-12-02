@@ -3,8 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
 <title>Nexus - a free, fast chat app for your community</title>
 <meta name="description" content="Nexus is a free chat app for communities: servers and roles, private channels, peer-to-peer voice, video and screen share, DMs, threads and more. Download for Windows.">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#070b0d">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -105,7 +107,7 @@
     </div>
     <div class="tablewrap">
       <table>
-        <caption class="muted" style="text-align:left;padding:12px 16px;caption-side:top">Plan comparison</caption>
+        <caption class="muted cap-top">Plan comparison</caption>
         <thead><tr><th scope="col">Feature</th><th scope="col">Free</th><th scope="col">Plus</th><th scope="col">Pro</th></tr></thead>
         <tbody>
           <tr><th scope="row">Screen share quality</th><td>720p30</td><td>1080p60</td><td>1440p60</td></tr>
@@ -116,12 +118,12 @@
         </tbody>
       </table>
     </div>
-    <p class="note" style="margin-top:12px">Prices and limits may change before paid plans launch. Nothing is charged today.</p>
+    <p class="note mt-12">Prices and limits may change before paid plans launch. Nothing is charged today.</p>
   </div>
 </section>
 
 <section id="faq">
-  <div class="wrap" style="max-width:780px">
+  <div class="wrap wrap-narrow">
     <p class="eyebrow">FAQ</p>
     <h2>Questions</h2>
     <details><summary>Is Nexus really free?</summary><p>Yes. The core app is free. Paid plans are planned for higher limits and extras, and are not available yet.</p></details>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  callRoomId, groupSelectionId, isCallRoom, isFreshRing, pairConversationId, parseCancelMessage, parseRingMessage,
+  RING_CALLER_COOLDOWN_MS, RING_MAX_PER_MINUTE, RING_MAX_SIMULTANEOUS, callRoomId, createRingLimiter, groupSelectionId, isCallRoom, isFreshRing, pairConversationId, parseCancelMessage, parseRingMessage,
   parseSelection, ringTargetsMe, userRingTopic, type RingMessage,
 } from './dmCall';
 import { voiceTopic } from './protocol';
@@ -77,5 +77,38 @@ describe('selection key', () => {
     expect(parseSelection('u1')).toEqual({ kind: 'dm', userId: 'u1' });
     expect(parseSelection(groupSelectionId('g1'))).toEqual({ kind: 'group', groupId: 'g1' });
     expect(parseSelection(null)).toBeNull();
+  });
+});
+
+describe('createRingLimiter', () => {
+  const m = (from: string, room = 'dm:a_b', ts = 1) => ({ from: { id: from }, room, ts });
+
+  it('lets a first ring through and refuses an exact replay', () => {
+    const l = createRingLimiter();
+    expect(l.allow(m('a'), 1000, 0)).toBe(true);
+    expect(l.allow(m('a'), 1000 + RING_CALLER_COOLDOWN_MS + 1, 0)).toBe(false); // same room + ts
+    expect(l.allow(m('a', 'dm:a_b', 2), 1000 + RING_CALLER_COOLDOWN_MS + 1, 0)).toBe(true);
+  });
+  it('rate limits one caller (declining does not reset it)', () => {
+    const l = createRingLimiter();
+    expect(l.allow(m('a', 'dm:r1', 1), 0, 0)).toBe(true);
+    expect(l.allow(m('a', 'dm:r1', 2), RING_CALLER_COOLDOWN_MS - 1, 0)).toBe(false);
+    expect(l.allow(m('a', 'dm:r1', 3), RING_CALLER_COOLDOWN_MS, 0)).toBe(true);
+  });
+  it('caps simultaneous banners', () => {
+    const l = createRingLimiter();
+    expect(l.allow(m('a'), 0, RING_MAX_SIMULTANEOUS)).toBe(false);
+    expect(l.allow(m('a'), 0, RING_MAX_SIMULTANEOUS - 1)).toBe(true);
+  });
+  it('caps rings per minute across callers, then recovers', () => {
+    const l = createRingLimiter();
+    for (let i = 0; i < RING_MAX_PER_MINUTE; i += 1) expect(l.allow(m(`c${i}`, `dm:r${i}`, i), i, 0)).toBe(true);
+    expect(l.allow(m('late', 'dm:x', 99), 1000, 0)).toBe(false);
+    expect(l.allow(m('late', 'dm:x', 100), 61_000, 0)).toBe(true);
+  });
+  it('keeps bounded memory under a flood of callers', () => {
+    const l = createRingLimiter();
+    for (let i = 0; i < 5000; i += 1) l.allow(m(`c${i}`, `dm:r${i}`, i), i * 100_000, 0);
+    expect(l.allow(m('c0', 'dm:r0', 0), 5000 * 100_000, 0)).toBe(true); // evicted long ago, no unbounded growth
   });
 });

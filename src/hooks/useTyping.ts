@@ -12,6 +12,15 @@ import { useAuth } from '@/contexts/AuthContext';
 
 export const TYPING_THROTTLE_MS = 3000;
 export const TYPING_EXPIRE_MS = 5000;
+export const TYPING_MAX_USERS = 20;
+
+/** Name of a typing peer (untrusted): control / bidi characters removed, at most 40 characters, null when empty. */
+export function sanitizeTypingName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  // eslint-disable-next-line no-control-regex
+  const t = raw.slice(0, 200).replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+  return t || null;
+}
 
 export interface TypingUser { id: string; username: string }
 
@@ -39,10 +48,16 @@ export function useTyping(channelId: string | null): {
     chRef.current = ch;
     ch.on('broadcast', { event: 'typing' }, ({ payload }) => {
       const p = payload as { id?: unknown; username?: unknown } | null;
-      if (!p || typeof p.id !== 'string' || typeof p.username !== 'string') return;
+      if (!p || typeof p.id !== 'string' || p.id.length === 0 || p.id.length > 80) return;
       if (p.id === identityRef.current.userId) return;
-      const entry = { username: p.username.slice(0, 40), expiresAt: Date.now() + TYPING_EXPIRE_MS };
-      setTyping(prev => new Map(prev).set(p.id as string, entry));
+      const name = sanitizeTypingName(p.username);
+      if (!name) return;
+      const entry = { username: name, expiresAt: Date.now() + TYPING_EXPIRE_MS };
+      setTyping(prev => {
+        // Anyone can publish on `typing:<channelId>`: cap the table so a flood of fake ids cannot grow it without bound.
+        if (!prev.has(p.id as string) && prev.size >= TYPING_MAX_USERS) return prev;
+        return new Map(prev).set(p.id as string, entry);
+      });
     }).subscribe(status => { readyRef.current = status === 'SUBSCRIBED'; });
 
     return () => {

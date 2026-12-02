@@ -50,7 +50,7 @@ export function parseInline(src: string): Inline[] {
     if (ch === '`' && (m = rest.match(/^`([^`]+)`/))) {
       flush(); out.push({ type: 'code', value: m[1] }); i += m[0].length; continue;
     }
-    if (ch === '[' && (m = rest.match(/^\[([^\]]+)\]\(([^)\s]+)\)/))) {
+    if (ch === '[' && (m = rest.match(/^\[([^\]]{1,300})\]\(([^)\s]{1,2000})\)/))) {
       const safe = sanitizeHref(m[2]);
       const children = parseInline(m[1]);
       flush();

@@ -133,3 +133,8 @@ mark { background: rgba(255,180,84,.2); color: var(--warn); padding: 0 4px; bord
   .btn { width: 100%; justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { animation: none !important; transition: none !important; } }
+
+/* replaces inline style attributes (the page CSP forbids them) */
+.cap-top { text-align: left; padding: 12px 16px; caption-side: top; }
+.mt-12 { margin-top: 12px; }
+.wrap-narrow { max-width: 780px; }

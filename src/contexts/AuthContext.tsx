@@ -1,5 +1,10 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
+import { purgeUserLocalData } from '@/lib/sessionCleanup';
+import { clearEvents } from '@/lib/diagnostics';
+import { resetAttachmentsStore } from '@/hooks/useAttachments';
+import { _resetLinkPreviewCache } from '@/hooks/useLinkPreview';
 import { friendlyError, imageExtension, IMAGE_EXTENSIONS, withCacheBust } from '@/lib/errors';
 import type { User, Session } from '@supabase/supabase-js';
 import type { Profile, ProfileUpdate } from '@/types/database';
@@ -27,6 +32,14 @@ interface AuthState {
   refreshProfile: () => Promise<Profile | null>;
   /** Met a jour le profil (colonnes autorisees) puis rafraichit le contexte. */
   updateProfile: (patch: ProfileUpdate) => Promise<{ profile?: Profile; error?: string }>;
+}
+
+/** In-memory per-user caches (attachments, link previews, diagnostics, toasts) are emptied when the session ends. */
+function clearSessionCaches() {
+  try { resetAttachmentsStore(); } catch { /* ignore */ }
+  try { _resetLinkPreviewCache(); } catch { /* ignore */ }
+  try { clearEvents(); } catch { /* ignore */ }
+  try { toast.dismiss(); } catch { /* ignore */ }
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -103,7 +116,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!s?.user) setProfile(null);
       setIsLoading(false);
     };
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, s) => apply(s));
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, s) => {
+      if (event === 'SIGNED_OUT') clearSessionCaches();
+      apply(s);
+    });
     supabase.auth.getSession().then(({ data: { session: s } }) => apply(s));
     return () => subscription.unsubscribe();
   }, []);
@@ -165,6 +181,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const logout = useCallback(async () => {
+    // Explicit sign-out: also drop unsent drafts and read markers stored in this browser profile.
+    purgeUserLocalData();
     await supabase.auth.signOut();
   }, []);
 

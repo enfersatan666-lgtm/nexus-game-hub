@@ -56,6 +56,12 @@ Deno.serve(async (req: Request) => {
       customerId = created.id;
     }
 
+    // Source of truth is Stripe, not our row (webhook lag, second tab, past_due...): never create a second live subscription.
+    const subs = await stripe<{ data: Array<{ status?: string }> }>('GET', '/subscriptions', { customer: customerId, status: 'all', limit: 10 });
+    if (subs.data.some((s) => ['active', 'trialing', 'past_due', 'unpaid'].includes(String(s.status)))) {
+      return fail(req, 409, 'already_subscribed', 'You already have a subscription. Use "Manage subscription" to change plan.');
+    }
+
     const session = await stripe<{ url?: string }>('POST', '/checkout/sessions', {
       mode: 'subscription',
       customer: customerId,

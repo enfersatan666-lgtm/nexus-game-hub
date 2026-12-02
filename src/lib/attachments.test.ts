@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ATTACHMENT_PLACEHOLDER, MAX_ATTACHMENTS, MAX_FILE_NAME, attachmentKind, buildStoragePath, contentForSend,
   displayFileName, fitWithin, formatBytes, isPlaceholderContent, normalizeMime, sanitizeFileName,
-  storagePathFromUrl, stripPlaceholder, validateFile, validateSelection,
+  sanitizeAttachmentRow, storagePathFromUrl, stripPlaceholder, validateFile, validateSelection,
 } from './attachments';
 
 const file = (name: string, type: string, size = 1000) => ({ name, type, size });
@@ -132,5 +132,38 @@ describe('formatBytes / fitWithin', () => {
     expect(fitWithin(100, 50, 360, 300)).toEqual({ width: 100, height: 50 });
     expect(fitWithin(720, 600, 360, 300)).toEqual({ width: 360, height: 300 });
     expect(fitWithin(1000, 100, 360, 300)).toEqual({ width: 360, height: 36 });
+  });
+});
+
+describe('sanitizeAttachmentRow (rows written by other members are untrusted)', () => {
+  const origin = 'https://abc.supabase.co';
+  const base = {
+    id: 'a1', message_id: 'm1', channel_id: 'c1', user_id: 'u1', created_at: '2026-01-01T00:00:00Z',
+    url: `${origin}/storage/v1/object/public/attachments/u1/ab-file.png`, file_name: 'file.png', mime: 'image/png', size_bytes: 10, width: 5, height: 5,
+  };
+
+  it('keeps a legitimate row', () => {
+    expect(sanitizeAttachmentRow(base, origin)).toMatchObject({ id: 'a1', url: base.url, mime: 'image/png', width: 5 });
+  });
+  it.each([
+    'javascript:alert(document.cookie)', 'https://tracker.example/pixel.png', 'data:text/html;base64,PHNjcmlwdD4=', `${origin}/storage/v1/object/public/avatars/u1/a.png`,
+  ])('drops a row whose url is %j', url => {
+    expect(sanitizeAttachmentRow({ ...base, url }, origin)).toBeNull();
+  });
+  it('drops malformed rows', () => {
+    expect(sanitizeAttachmentRow(null, origin)).toBeNull();
+    expect(sanitizeAttachmentRow({ ...base, id: undefined }, origin)).toBeNull();
+    expect(sanitizeAttachmentRow({ ...base, message_id: 3 }, origin)).toBeNull();
+  });
+  it('neutralises spoofed names, unknown mimes and absurd numbers', () => {
+    const r = sanitizeAttachmentRow({ ...base, file_name: 'invoice\u202Efdp.exe', mime: 'text/html', width: 1e9, height: -4, size_bytes: Number.NaN }, origin);
+    expect(r?.file_name).toBe('invoicefdp.exe');
+    expect(r?.mime).toBe('application/octet-stream');
+    expect(attachmentKind(r!.mime)).toBe('file');
+    expect(r).toMatchObject({ width: null, height: null, size_bytes: 0 });
+  });
+  it('an HTML or SVG file declared as an image is only ever drawn by <img>, and a lying mime of an allowed type stays an inert image', () => {
+    expect(sanitizeAttachmentRow({ ...base, mime: 'image/svg+xml' }, origin)?.mime).toBe('application/octet-stream');
+    expect(sanitizeAttachmentRow({ ...base, mime: 'IMAGE/JPG' }, origin)?.mime).toBe('image/jpeg');
   });
 });

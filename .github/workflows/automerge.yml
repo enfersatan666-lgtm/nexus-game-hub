@@ -2,6 +2,9 @@ name: Auto-merge
 
 # Turns on GitHub auto-merge (squash) for trusted, same-repo, non-draft PRs.
 # The PR is only merged once the required status checks of the branch protection pass.
+# SAFETY: a merge to main deploys to PRODUCTION (db-migrate.yml, build-desktop.yml). PRs that touch supabase/,
+# .github/ or scripts/ are therefore never auto-merged (and auto-merge is switched off if a later push adds
+# such a file): a human merges those. Keep "Require status checks" enabled in the branch protection.
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
@@ -22,7 +25,26 @@ jobs:
         startsWith(github.event.pull_request.head.ref, 'claude/')
       )
     steps:
+      - name: Detect production-deploying changes
+        id: guard
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[].filename')
+          if printf '%s\n' "$files" | grep -Eq '^(supabase/|\.github/|scripts/)'; then
+            echo "::notice::This PR touches supabase/, .github/ or scripts/ (deployed to production on merge): merge it manually."
+            echo "protected=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Switch auto-merge off (protected paths)
+        if: steps.guard.outputs.protected == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --disable-auto "$PR_URL" || true
       - name: Enable auto-merge (squash)
+        if: steps.guard.outputs.protected != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}

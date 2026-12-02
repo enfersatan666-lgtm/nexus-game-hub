@@ -5,6 +5,7 @@ import { useApp } from '@/contexts/AppContext';
 import { useServers } from '@/hooks/useServers';
 import { useChannels } from '@/hooks/useChannels';
 import { useNotifications, useNotificationSettings } from '@/hooks/useNotifications';
+import { readHideContent, writeHideContent } from '@/lib/notifications';
 import { Switch } from '@/components/ui/switch';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -164,6 +165,7 @@ export const NotificationSettings: React.FC = () => {
   const { servers } = useServers();
   const { selectedServerId } = useApp();
   const [testing, setTesting] = useState(false);
+  const [hideContent, setHideContent] = useState(readHideContent);
 
   const current = servers.find(s => s.id === selectedServerId);
 
@@ -212,6 +214,13 @@ export const NotificationSettings: React.FC = () => {
             <p className="text-xs text-muted-foreground">Turn all desktop notifications on or off on this device.</p>
           </div>
           <Switch id="notif-global" checked={enabled} onCheckedChange={v => void onToggle(v)} />
+        </div>
+        <div className="flex items-center justify-between gap-4 border-t border-border pt-3">
+          <div>
+            <label htmlFor="notif-hide-content" className="text-sm font-semibold text-foreground">Hide message content</label>
+            <p className="text-xs text-muted-foreground">Notifications only say "You have a new message": no sender, channel name or text on your lock screen or shared screen.</p>
+          </div>
+          <Switch id="notif-hide-content" checked={hideContent} onCheckedChange={v => { setHideContent(v); writeHideContent(v); }} />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
           <p className="text-sm text-muted-foreground">

@@ -7,7 +7,10 @@
 //  - redirects handled manually (max 3) and every hop is re-validated the same way
 //  - 5 s overall timeout, 1 MB body cap, content-type must be text/html
 // Residual risk: DNS rebinding between our lookup and fetch()'s own lookup (Deno cannot pin the resolved address).
-// Results (also "nothing found") are cached in public.link_previews through the service role.
+// Abuse limits: every cache MISS costs one outbound fetch, so each user gets 20 misses / minute and 300 / day
+// (public.link_preview_take, migration 0004). Cache hits are free. Over the limit -> HTTP 429.
+// Results (also "nothing found") are cached in public.link_previews through the service role; the table is
+// not readable by clients (it lists every URL ever previewed).
 import { handlePreflight } from '../_shared/cors.ts';
 import { fail, json, logError } from '../_shared/errors.ts';
 import { adminClient, userFromRequest } from '../_shared/supabaseAdmin.ts';
@@ -157,6 +160,10 @@ Deno.serve(async (req: Request) => {
       };
       if (isCacheFresh(cached.fetched_at, hasData(row))) return json(req, hasData(row) ? row : null);
     }
+
+    const { data: allowed, error: quotaErr } = await admin.rpc('link_preview_take', { p_user: user.id });
+    if (quotaErr) throw new Error(`quota check failed: ${quotaErr.message}`);   // fail closed: no quota, no outbound fetch
+    if (allowed !== true) return fail(req, 429, 'rate_limited', 'Too many link previews. Try again in a minute.');
 
     let preview: LinkPreviewData | null = null;
     try {

@@ -88,6 +88,56 @@ export function ringTargetsMe(msg: RingMessage, selfId: string, myGroupIds: Read
   return !!msg.groupId && myGroupIds.has(msg.groupId) && msg.room === callRoomId(msg.groupId);
 }
 
+// ---------------------------------------------------------------- anti-spam
+
+/** Rings shown at the same time (a stranger cannot bury the screen under call banners). */
+export const RING_MAX_SIMULTANEOUS = 3;
+/** One caller can ring me at most once per this delay (a decline does not reset it). */
+export const RING_CALLER_COOLDOWN_MS = 15_000;
+/** Rings accepted per minute, all callers together. */
+export const RING_MAX_PER_MINUTE = 8;
+const LIMITER_MAX_KEYS = 200;
+
+export interface RingLimiter {
+  /** True when this ring may be shown. `active` = rings currently on screen. Records the ring when it returns true. */
+  allow(m: Pick<RingMessage, 'room' | 'ts'> & { from: { id: string } }, now: number, active: number): boolean;
+}
+
+/**
+ * Anyone with an account can broadcast on `user:<id>`: a ring is NOT authenticated. This limiter bounds what a
+ * stranger can do with it: replays of the same payload, one caller ringing again and again, too many banners at once.
+ */
+export function createRingLimiter(): RingLimiter {
+  const lastByCaller = new Map<string, number>();
+  const seen = new Map<string, number>();
+  let recent: number[] = [];
+  const trim = (map: Map<string, number>) => {
+    while (map.size > LIMITER_MAX_KEYS) {
+      const oldest = map.keys().next();
+      if (oldest.done) break;
+      map.delete(oldest.value);
+    }
+  };
+  return {
+    allow(m, now, active) {
+      if (active >= RING_MAX_SIMULTANEOUS) return false;
+      const key = `${m.room}:${m.ts}`;
+      if (seen.has(key)) return false;
+      const last = lastByCaller.get(m.from.id);
+      if (last !== undefined && now - last < RING_CALLER_COOLDOWN_MS) return false;
+      recent = recent.filter(t => now - t < 60_000);
+      if (recent.length >= RING_MAX_PER_MINUTE) return false;
+      seen.set(key, now);
+      lastByCaller.delete(m.from.id);
+      lastByCaller.set(m.from.id, now);
+      recent.push(now);
+      trim(seen);
+      trim(lastByCaller);
+      return true;
+    },
+  };
+}
+
 /** DirectMessages selection key: a user id for 1:1, "group:<id>" for a group conversation. */
 export const GROUP_SELECTION_PREFIX = 'group:';
 export const groupSelectionId = (groupId: string) => `${GROUP_SELECTION_PREFIX}${groupId}`;

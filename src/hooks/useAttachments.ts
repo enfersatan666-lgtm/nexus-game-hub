@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { supabase } from '@/lib/supabase';
 import {
-  ATTACHMENTS_BUCKET, buildStoragePath, normalizeMime, storagePathFromUrl,
+  ATTACHMENTS_BUCKET, buildStoragePath, normalizeMime, sanitizeAttachmentRow, storagePathFromUrl,
   type MessageAttachment, type NewAttachment,
 } from '@/lib/attachments';
 
@@ -66,7 +66,9 @@ async function flush() {
         .order('created_at', { ascending: true });
       if (error) continue; // table missing / transient: nothing cached, asked again when a row remounts
       const byMessage = new Map<string, MessageAttachment[]>();
-      for (const row of (data ?? []) as MessageAttachment[]) {
+      for (const raw of (data ?? []) as unknown[]) {
+        const row = sanitizeAttachmentRow(raw);
+        if (!row) continue; // untrusted url / malformed row: never rendered
         const list = byMessage.get(row.message_id) ?? [];
         list.push(row);
         byMessage.set(row.message_id, list);
@@ -77,6 +79,13 @@ async function flush() {
       chunk.forEach(id => inflight.delete(id));
     }
   }
+}
+
+/** Forgets everything cached for the signed-in user (called on sign-out so the next account never sees it). */
+export function resetAttachmentsStore() {
+  cache.clear(); queued.clear(); inflight.clear(); failed.clear();
+  if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+  emit();
 }
 
 /** Asks for the attachments of a message (no-op when known, queued or optimistic). */
@@ -123,7 +132,7 @@ export async function saveAttachments(
     const { data, error } = await supabase.from('message_attachments').insert(payload).select('*');
     if (error) throw error;
     failed.delete(message.id);
-    cache.set(message.id, merge(cache.get(message.id), (data ?? []) as MessageAttachment[]));
+    cache.set(message.id, merge(cache.get(message.id), (data ?? []).map(sanitizeAttachmentRow).filter((r): r is MessageAttachment => !!r)));
     emit();
     return true;
   } catch {
@@ -173,7 +182,8 @@ export function useAttachmentsRealtime(channelId: string | null) {
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'message_attachments', filter: `channel_id=eq.${channelId}` },
         payload => {
-          const row = payload.new as MessageAttachment;
+          const row = sanitizeAttachmentRow(payload.new);
+          if (!row) return;
           cache.set(row.message_id, merge(cache.get(row.message_id), [row]));
           emit();
         },

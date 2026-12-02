@@ -335,6 +335,10 @@ begin
   new.mentioned_user_ids := coalesce(new.mentioned_user_ids, '{}');
   new.mentioned_role_ids := coalesce(new.mentioned_role_ids, '{}');
   new.mention_everyone := coalesce(new.mention_everyone, false);
+  -- reject absurd arrays BEFORE any lookup (the CHECK below only sees the already-truncated arrays)
+  if cardinality(new.mentioned_user_ids) > 200 or cardinality(new.mentioned_role_ids) > 100 then
+    raise exception 'Too many mentions';
+  end if;
 
   if new.reply_to is not null then
     select m.channel_id into v_ch from messages m where m.id = new.reply_to;
@@ -395,7 +399,22 @@ create trigger guard_channel_category_trg before insert or update on public.chan
 -- attachments: consistency with the message + at most 10 per message
 create or replace function public.guard_message_attachment()
 returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_host text := substring(new.url from '^https://([^/]+)/');
+  v_path text := substring(new.url from '/storage/v1/object/public/attachments/(.*)$');
+  v_pin text := nullif(current_setting('nexus.storage_host', true), '');
 begin
+  -- the URL must be a public URL of THIS project's 'attachments' bucket, inside the author's own folder.
+  -- Host: exact match with the optional database setting nexus.storage_host (custom domains / self-hosting:
+  --   alter database postgres set nexus.storage_host = 'xyz.supabase.co';), else any *.supabase.co / *.supabase.in.
+  -- Without this anyone could attach https://evil.example/storage/v1/object/public/attachments/x.png (tracking pixel).
+  if v_path is null or v_host is null
+     or (v_pin is not null and lower(v_host) <> lower(v_pin))
+     or (v_pin is null and lower(v_host) !~ '^[a-z0-9-]+\.supabase\.(co|in)$')
+     or split_part(v_path, '/', 1) <> new.user_id::text
+     or v_path ~* '(^|/)\.\.?(/|$)|%2e|%2f|%5c|\\' then
+    raise exception 'Attachment URL must point to your own folder of the attachments bucket';
+  end if;
   if not exists (select 1 from messages m where m.id = new.message_id and m.channel_id = new.channel_id and m.user_id = new.user_id) then
     raise exception 'Attachment must match its message (channel and author)';
   end if;
@@ -729,7 +748,7 @@ language plpgsql stable security definer set search_path = public, pg_temp as $$
 #variable_conflict use_column
 declare
   v_uid uuid := auth.uid();
-  v_q text := btrim(coalesce(q, ''));
+  v_q text := left(btrim(coalesce(q, '')), 100);   -- bounded: the pattern is matched against every visible message
   v_lim int := least(greatest(coalesce(lim, 30), 1), 50);
   v_ids uuid[];
   v_pat text;
@@ -789,10 +808,18 @@ $$;
 
 create or replace function public.unban_member(sid uuid, uid uuid)
 returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_by uuid; v_found boolean;
 begin
   if auth.uid() is null then raise exception 'Not authenticated'; end if;
   if (coalesce(public._server_perms(sid, auth.uid()), 0) & public.perm_bit('KICK_MEMBERS')) = 0 then
     raise exception 'KICK_MEMBERS permission required';
+  end if;
+  select b.banned_by, true into v_by, v_found from server_bans b where b.server_id = sid and b.user_id = uid;
+  if not coalesce(v_found, false) then return; end if;
+  -- hierarchy: a moderator cannot lift a ban set by somebody ranked above them (admin / owner / higher role)
+  if v_by is not null and v_by <> auth.uid()
+     and public.member_top_position(sid, auth.uid()) < public.member_top_position(sid, v_by) then
+    raise exception 'This ban was set by a higher-ranked member';
   end if;
   delete from server_bans b where b.server_id = sid and b.user_id = uid;
 end;
@@ -832,6 +859,16 @@ $$;
 
 -- ============================================================ RPC: group DMs
 
+-- INTERNAL. a may put b into a group chat: accepted friends, or members of a common server (no unsolicited
+-- group invitations from total strangers).
+create or replace function public._dm_reachable(a uuid, b uuid)
+returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (select 1 from friends f where f.status = 'accepted'
+                   and ((f.user_id = a and f.friend_id = b) or (f.user_id = b and f.friend_id = a)))
+      or exists (select 1 from server_members m1 join server_members m2 on m2.server_id = m1.server_id
+                  where m1.user_id = a and m2.user_id = b);
+$$;
+
 create or replace function public.create_dm_group(member_ids uuid[], group_name text default null)
 returns uuid language plpgsql security definer set search_path = public, pg_temp as $$
 declare
@@ -854,6 +891,12 @@ begin
   if exists (select 1 from friends f where f.status = 'blocked' and f.user_id = any (v_all) and f.friend_id = any (v_all)) then
     raise exception 'Cannot create a group with these users';
   end if;
+  if exists (select 1 from unnest(v_ids) as u where not public._dm_reachable(v_uid, u)) then
+    raise exception 'You can only add friends or members of a server you share';
+  end if;
+  if (select count(*) from dm_groups g where g.owner_id = v_uid) >= 50 then
+    raise exception 'You own too many group chats';
+  end if;
   insert into dm_groups (name, owner_id) values (v_name, v_uid) returning id into v_gid;
   insert into dm_group_members (group_id, user_id) select v_gid, u from unnest(v_all) as u;
   return v_gid;
@@ -872,6 +915,9 @@ begin
   end if;
   if (select count(*) from dm_group_members gm where gm.group_id = gid) >= 10 then
     raise exception 'A group has at most 10 members';
+  end if;
+  if not public._dm_reachable(auth.uid(), uid) then
+    raise exception 'You can only add friends or members of a server you share';
   end if;
   if exists (select 1 from friends f
              join dm_group_members gm on gm.group_id = gid
@@ -924,11 +970,22 @@ declare
   v_uid uuid := auth.uid();
   g record;
   v_next uuid;
+  v_billing boolean := false;
 begin
   if v_uid is null then raise exception 'Not authenticated'; end if;
   if exists (select 1 from servers s where s.id is not null and s.owner_id = v_uid)
      or exists (select 1 from server_members sm where sm.user_id = v_uid and sm.role = 'owner') then
     raise exception 'Transfer or delete the servers you own first';
+  end if;
+  -- Deleting the row would orphan a LIVE Stripe subscription (the customer would keep being charged and every
+  -- later webhook would fail on the missing user). subscriptions exists from 0005 on: dynamic SQL keeps 0004 standalone.
+  if to_regclass('public.subscriptions') is not null then
+    execute 'select exists (select 1 from public.subscriptions s where s.user_id = $1
+                            and s.status in (''active'', ''trialing'', ''past_due'') and not s.cancel_at_period_end)'
+      into v_billing using v_uid;
+    if v_billing then
+      raise exception 'Cancel your subscription first (Settings > Subscription > Manage), then delete your account';
+    end if;
   end if;
   -- do not destroy other people's group chats: hand the groups I own over first
   for g in select dg.id from dm_groups dg where dg.owner_id = v_uid loop
@@ -940,7 +997,84 @@ begin
       update dm_groups set owner_id = v_next where id = g.id;
     end if;
   end loop;
+  -- personal data that is not an FK (audit details, report handler) or lives in storage
+  update audit_log set details = details - 'username' where target_id = v_uid and details ? 'username';
+  update audit_log set details = details - 'author_id' where details ->> 'author_id' = v_uid::text;
+  update message_reports set handled_by = null where handled_by = v_uid;
+  delete from notification_settings where user_id = v_uid;
+  -- Uploaded files: removing the metadata row makes the public URL stop working immediately. Newer Storage
+  -- versions block direct deletes unless storage.allow_delete_query is set; the bytes themselves are only freed
+  -- by the Storage API / its pruning job. Best effort: never prevent the account deletion.
+  begin
+    perform set_config('storage.allow_delete_query', 'true', true);
+    delete from storage.objects o
+     where o.bucket_id in ('attachments', 'avatars')
+       and (storage.foldername(o.name))[1] = v_uid::text
+       and o.name not like v_uid::text || '/server-%';   -- server icons belong to servers that may outlive the owner
+  exception when others then
+    raise notice 'storage cleanup skipped: %', sqlerrm;
+  end;
+  perform set_config('storage.allow_delete_query', '', true);
   delete from auth.users where id = v_uid;   -- cascades profiles and everything that references them
+end;
+$$;
+
+-- ============================================================ ABUSE GUARDS
+
+-- notification_settings.scope_id is not an FK (server OR channel): cap the rows per user
+create or replace function public.guard_notification_settings()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if (select count(*) from notification_settings n where n.user_id = new.user_id) >= 1000 then
+    raise exception 'Too many notification settings';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists guard_notification_settings_trg on public.notification_settings;
+create trigger guard_notification_settings_trg before insert on public.notification_settings
+  for each row execute function public.guard_notification_settings();
+
+-- link_previews: bounded columns (written by the service role only, defence in depth) ...
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'link_previews_lengths' and conrelid = 'public.link_previews'::regclass) then
+    alter table public.link_previews add constraint link_previews_lengths check (
+      char_length(coalesce(title, '')) <= 300 and char_length(coalesce(description, '')) <= 600
+      and char_length(coalesce(site_name, '')) <= 160 and char_length(coalesce(image_url, '')) <= 2048
+      and (image_url is null or image_url ~ '^https://[^[:space:]]+$')) not valid;
+  end if;
+end;
+$$;
+
+-- ... and a per-user quota for the link-preview Edge Function: every cache miss makes OUR server fetch an
+-- arbitrary third-party URL on behalf of a signed-in user. Fixed windows (per minute / per day), service role only.
+create table if not exists public.link_preview_usage (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  bucket text not null,
+  n int not null default 0,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, bucket)
+);
+alter table public.link_preview_usage enable row level security;   -- no policy: invisible to clients
+
+-- true = allowed. Counts the attempt either way (a hammering client stays blocked for the window).
+create or replace function public.link_preview_take(p_user uuid, p_per_minute int default 20, p_per_day int default 300)
+returns boolean language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_now bigint := extract(epoch from now())::bigint;
+  v_m int;
+  v_d int;
+begin
+  if p_user is null then return false; end if;
+  insert into link_preview_usage as u (user_id, bucket, n) values (p_user, 'm' || (v_now / 60), 1)
+  on conflict (user_id, bucket) do update set n = u.n + 1, updated_at = now() returning u.n into v_m;
+  insert into link_preview_usage as u (user_id, bucket, n) values (p_user, 'd' || (v_now / 86400), 1)
+  on conflict (user_id, bucket) do update set n = u.n + 1, updated_at = now() returning u.n into v_d;
+  if random() < 0.02 then
+    delete from link_preview_usage where updated_at < now() - interval '2 days';
+  end if;
+  return v_m <= p_per_minute and v_d <= p_per_day;
 end;
 $$;
 
@@ -1058,9 +1192,9 @@ create policy group_messages_select on public.group_messages for select to authe
 create policy group_messages_insert on public.group_messages for insert to authenticated
   with check (sender_id = auth.uid() and public.is_group_member(group_id));
 
--- link_previews: everyone signed in reads; only the service role writes (it bypasses RLS)
+-- link_previews: NO client access at all (the cache holds every URL anybody previewed, invite links and secret
+-- share links included). Only the Edge Function reads / writes it with the service role (it bypasses RLS).
 drop policy if exists link_previews_select on public.link_previews;
-create policy link_previews_select on public.link_previews for select to authenticated using (true);
 
 -- ---- replaced policies (copied from 0003, new conditions marked NEW)
 
@@ -1075,6 +1209,18 @@ create policy messages_insert on public.messages for insert to authenticated
          or public.has_channel_perm(channel_id, public.perm_bit('MANAGE_MESSAGES')))
     and (reply_to is null or public.message_channel(reply_to) = channel_id)                -- NEW
     and (thread_root_id is null or public.message_channel(thread_root_id) = channel_id)    -- NEW
+  );
+
+-- messages_update (0001: user_id = auth.uid() only): + the author must still be allowed to write in the channel
+-- (not timed out, still has VIEW+SEND). Otherwise a timed-out / muted user keeps rewriting history.
+-- Deleting one's own messages stays allowed (messages_delete).
+drop policy if exists messages_update on public.messages;
+create policy messages_update on public.messages for update to authenticated
+  using (user_id = auth.uid())
+  with check (
+    user_id = auth.uid()
+    and public.has_channel_perm(channel_id, public.perm_bit('VIEW_CHANNELS') | public.perm_bit('SEND_MESSAGES'))
+    and not public.is_channel_timed_out(channel_id)
   );
 
 -- reactions_insert: + not timed out
@@ -1102,7 +1248,7 @@ create policy voice_insert on public.voice_presence for insert to authenticated
 revoke all on table public.channel_categories, public.message_attachments, public.channel_reads,
   public.audit_log, public.server_bans, public.server_timeouts, public.message_reports,
   public.notification_settings, public.dm_groups, public.dm_group_members, public.group_messages,
-  public.link_previews from anon, authenticated;
+  public.link_previews, public.link_preview_usage from anon, authenticated;
 
 grant select, insert, delete on public.channel_categories to authenticated;
 grant update (name, position) on public.channel_categories to authenticated;
@@ -1120,12 +1266,13 @@ grant select on public.dm_groups to authenticated;
 grant update (name) on public.dm_groups to authenticated;
 grant select, delete on public.dm_group_members to authenticated;
 grant select, insert on public.group_messages to authenticated;
-grant select on public.link_previews to authenticated;
 
 do $$
 begin
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     grant select, insert, update, delete on public.link_previews to service_role;
+    grant select, insert, update, delete on public.link_preview_usage to service_role;
+    grant execute on function public.link_preview_take(uuid, int, int) to service_role;
   end if;
 end;
 $$;
@@ -1153,6 +1300,7 @@ revoke execute on function
   public.audit_channel_categories(), public.audit_server_members(), public.audit_server_bans(),
   public.audit_server_timeouts(), public.audit_message_delete(), public.audit_server_invites(),
   public.audit_servers(),
+  public._dm_reachable(uuid, uuid), public.guard_notification_settings(), public.link_preview_take(uuid, int, int),
   public.join_server_with_invite(text),
   public.mark_channel_read(uuid), public.unread_counts(uuid),
   public.search_messages(uuid, text, int, timestamptz),
@@ -1167,7 +1315,8 @@ revoke execute on function
   public.audit_server_roles(), public.audit_member_roles(), public.audit_channels(),
   public.audit_channel_categories(), public.audit_server_members(), public.audit_server_bans(),
   public.audit_server_timeouts(), public.audit_message_delete(), public.audit_server_invites(),
-  public.audit_servers()
+  public.audit_servers(),
+  public._dm_reachable(uuid, uuid), public.guard_notification_settings(), public.link_preview_take(uuid, int, int)
   from authenticated;
 grant execute on function
   public.is_channel_timed_out(uuid), public.is_timed_out(uuid, uuid), public.channel_is_announcement(uuid),
@@ -1231,6 +1380,8 @@ on conflict (id) do update
 
 -- Public bucket: public URLs work without any policy. These policies only let each user
 -- manage the files of their own folder `<uid>/...` (no global listing).
+-- Object names must not contain '.' / '..' path segments (traversal into a neighbour's folder if a storage
+-- backend ever normalizes keys) nor empty segments.
 drop policy if exists attachments_read on storage.objects;
 drop policy if exists attachments_write on storage.objects;
 drop policy if exists attachments_update on storage.objects;
@@ -1238,9 +1389,22 @@ drop policy if exists attachments_delete on storage.objects;
 create policy attachments_read on storage.objects for select to authenticated
   using (bucket_id = 'attachments' and (storage.foldername(name))[1] = auth.uid()::text);
 create policy attachments_write on storage.objects for insert to authenticated
-  with check (bucket_id = 'attachments' and (storage.foldername(name))[1] = auth.uid()::text);
+  with check (bucket_id = 'attachments' and (storage.foldername(name))[1] = auth.uid()::text
+              and name !~ '(^|/)\.{1,2}(/|$)' and name !~ '//');
 create policy attachments_update on storage.objects for update to authenticated
   using (bucket_id = 'attachments' and (storage.foldername(name))[1] = auth.uid()::text)
-  with check (bucket_id = 'attachments' and (storage.foldername(name))[1] = auth.uid()::text);
+  with check (bucket_id = 'attachments' and (storage.foldername(name))[1] = auth.uid()::text
+              and name !~ '(^|/)\.{1,2}(/|$)' and name !~ '//');
 create policy attachments_delete on storage.objects for delete to authenticated
   using (bucket_id = 'attachments' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- same hardening for the 'avatars' bucket (policies created by 0002)
+drop policy if exists avatars_write on storage.objects;
+drop policy if exists avatars_update on storage.objects;
+create policy avatars_write on storage.objects for insert to authenticated
+  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text
+              and name !~ '(^|/)\.{1,2}(/|$)' and name !~ '//');
+create policy avatars_update on storage.objects for update to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text)
+  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text
+              and name !~ '(^|/)\.{1,2}(/|$)' and name !~ '//');

@@ -5,6 +5,7 @@ import AuthShell from '@/components/auth/AuthShell';
 import { AuthField, PasswordField, ErrorBanner, SubmitButton } from '@/components/auth/AuthField';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/lib/supabase';
+import { safeRedirectPath } from '@/lib/safeUrl';
 import { friendlyAuthError, validateUsername, passwordStrength, EMAIL_RE, PASSWORD_MIN, USERNAME_MAX } from '@/lib/authMessages';
 import { setRememberChoice } from '@/lib/sessionPolicy';
 
@@ -23,7 +24,7 @@ const Register: React.FC = () => {
   const { register } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as { from?: string } | null)?.from ?? '/channels';
+  const from = safeRedirectPath((location.state as { from?: string } | null)?.from);
 
   const strength = passwordStrength(password);
   const usernameError = touched.username || username ? validateUsername(username) : null;

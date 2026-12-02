@@ -17,7 +17,7 @@ The existing `CI` workflow (job name: `check`) and `Build Desktop` keep working 
 
 ## 1. Allow auto-merge
 
-1. Open the repo on GitHub: `https://github.com/enfersatan666-lgtm/nexus-game-hub`.
+1. Open the repo on GitHub: `https://github.com/nexus-app-fr/nexus-game-hub`.
 2. Click **Settings** (top tab).
 3. Stay on **General** and scroll to **Pull Requests**.
 4. Tick **Allow auto-merge**.
@@ -43,7 +43,7 @@ Note: pull requests opened by `GITHUB_TOKEN` itself (for example by another work
 
 1. **Settings** > **Pages**.
 2. Under **Build and deployment** > **Source**, choose **GitHub Actions**.
-3. After the first deploy the site is at `https://enfersatan666-lgtm.github.io/nexus-game-hub/`.
+3. After the first deploy the site is at `https://nexus-app-fr.github.io/nexus-game-hub/`.
 4. To publish right away without a code change: **Actions** > **Deploy Site** > **Run workflow**.
 
 ## 4. Connect Supabase (3 secrets)

@@ -21,6 +21,8 @@ interface VoicePanelProps {
   channelName: string;
   username: string;
   onLeave: () => void;
+  /** Extra controls shown in the header (the Call / Chat toggle). */
+  headerExtra?: React.ReactNode;
 }
 
 const ctrlBtn = (active: boolean, danger = false) =>
@@ -50,7 +52,7 @@ const Notice: React.FC<{ tone?: 'error' | 'info'; children: React.ReactNode; act
 
 const noticeBtn = 'flex items-center gap-1 h-6 px-2 rounded-md border border-border bg-nexus-raised hover:border-primary/50 hover:text-primary text-[11px] flex-shrink-0 transition-colors';
 
-export const VoicePanel: React.FC<VoicePanelProps> = ({ channelId, channelName, username, onLeave }) => {
+export const VoicePanel: React.FC<VoicePanelProps> = ({ channelId, channelName, username, onLeave, headerExtra }) => {
   const { selectedServerId, currentUserProfile } = useApp();
   const { user } = useAuth();
   const perms = useChannelPermissions(selectedServerId, channelId);
@@ -141,7 +143,10 @@ export const VoicePanel: React.FC<VoicePanelProps> = ({ channelId, channelName, 
             : s.phase === 'error' ? <TriangleAlert className="w-3 h-3" /> : <Loader2 className="w-3 h-3 animate-spin" />}
           {statusTag.text}
         </span>
-        <span className="ml-auto nexus-tag">{participants.length} in channel</span>
+        <div className="ml-auto flex items-center gap-3">
+          {headerExtra}
+          <span className="nexus-tag">{participants.length} in channel</span>
+        </div>
       </div>
 
       {/* Notices */}

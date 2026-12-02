@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Hash, Search, Users, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Hash, Search, Users, Volume2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useApp } from '@/contexts/AppContext';
 import { useAuth } from '@/contexts/AuthContext';
@@ -18,7 +18,9 @@ import { useRoles } from '@/hooks/useRoles';
 import { useUnread } from '@/hooks/useUnread';
 import { useTyping } from '@/hooks/useTyping';
 import { PinnedMessagesPanel } from '@/components/pins/PinnedMessagesPanel';
-import { JitsiVoicePanel } from '@/components/JitsiVoicePanel';
+import { VoicePanel } from '@/components/voice/VoicePanel';
+import { VoiceChannelBanner, VoiceViewToggle } from '@/components/voice/VoiceChannelUi';
+import { useVoiceActions } from '@/components/voice/useVoiceActions';
 import MessageItem, { type MessageExtras } from '@/components/MessageItem';
 import { MessageComposer, type ComposerReplyTarget } from '@/components/threads/MessageComposer';
 import { MessageAttachments } from '@/components/attachments/MessageAttachments';
@@ -28,7 +30,7 @@ import type { NewAttachment } from '@/lib/attachments';
 import { ThreadPanel } from '@/components/threads/ThreadPanel';
 import { useMentionDirectory } from '@/components/threads/useMentionDirectory';
 import ReportMessageDialog from '@/components/moderation/ReportMessageDialog';
-import { leaveVoiceChannel } from '@/hooks/useVoicePresence';
+import { useVoicePresenceCounts } from '@/hooks/useVoicePresence';
 import {
   computeUnreadDivider, groupMessages, replyExcerpt, resolveReplyPreview, trimMessageContent,
   type ReplyPreview, type ThreadSummary,
@@ -96,10 +98,12 @@ interface ListProps {
   /** Frozen "NEW" divider computed when the channel was opened (null = nothing unread). */
   unread: { firstUnreadId: string; unreadCount: number } | null;
   onAtBottomChange: (atBottom: boolean) => void;
+  /** The channel is a voice channel: its text chat is shown with voice wording. */
+  isVoice?: boolean;
 }
 
 const MessageList: React.FC<ListProps> = ({
-  channelName, channelTopic, messages, loading, loadError, onReload, query, currentUserId, canModerate,
+  channelName, channelTopic, isVoice, messages, loading, loadError, onReload, query, currentUserId, canModerate,
   onEdit, onRequestDelete, onRetry, onDiscard, getReactions, pinnedIds, extras, getNameColor, jump, hasMore, loadingOlder, onLoadOlder,
   myRoleIds, replyPreviews, threadSummaries, onReply, onOpenThread, onReport, onJumpToMessage, unread, onAtBottomChange,
 }) => {
@@ -220,7 +224,7 @@ const MessageList: React.FC<ListProps> = ({
         onScroll={handleScroll}
         role="log"
         aria-live="polite"
-        aria-label={`Messages in #${channelName}`}
+        aria-label={`Messages in ${isVoice ? channelName : `#${channelName}`}`}
         className="h-full overflow-y-auto pb-4"
       >
         {!searching && hasMore && (
@@ -239,11 +243,11 @@ const MessageList: React.FC<ListProps> = ({
         {!searching && !hasMore && (
           <div className="px-4 pt-6 pb-4">
             <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-xl border border-primary/40 bg-nexus-darkest text-primary">
-              <Hash className="h-7 w-7" />
+              {isVoice ? <Volume2 className="h-7 w-7" /> : <Hash className="h-7 w-7" />}
             </div>
-            <h2 className="text-2xl font-bold text-foreground">Welcome to #{channelName}</h2>
+            <h2 className="text-2xl font-bold text-foreground">{isVoice ? `Text chat for ${channelName}` : `Welcome to #${channelName}`}</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              {channelTopic || `This is the start of the #${channelName} channel.`}
+              {channelTopic || (isVoice ? `This is the start of the text chat of the ${channelName} voice channel.` : `This is the start of the #${channelName} channel.`)}
             </p>
           </div>
         )}
@@ -443,6 +447,16 @@ const ChatArea: React.FC<ChatAreaSlots> = ({
     setAtBottom(true);
   }, [selectedChannelId]);
 
+  // ── Voice channels: their text chat lives in the channel itself. While connected to the selected one the
+  // user can flip between the call and the chat; the call panel stays mounted (hidden) so nothing restarts.
+  const isVoice = channel?.type === 'voice';
+  const inCall = !!channel && isVoice && activeVoiceChannelId === channel.id;
+  const [callView, setCallView] = useState<'call' | 'chat'>('call');
+  useEffect(() => { setCallView('call'); }, [selectedChannelId, activeVoiceChannelId]);
+  const showCall = inCall && callView === 'call';
+  const voiceActions = useVoiceActions();
+  const { counts: voiceCounts } = useVoicePresenceCounts(isVoice ? selectedServerId : null);
+
   const { typingUsers, notifyTyping } = useTyping(channel && channel.type !== 'voice' ? channel.id : null);
 
   // ── Unread: read last_read_at BEFORE marking the channel read, to place the "NEW" divider
@@ -491,7 +505,7 @@ const ChatArea: React.FC<ChatAreaSlots> = ({
   const markedOpenRef = useRef<string | null>(null);
   const lastMarkAtRef = useRef(0);
   useEffect(() => {
-    if (!selectedChannelId || loading || !lastReadReady || !atBottom || !windowFocused) return;
+    if (!selectedChannelId || loading || !lastReadReady || !atBottom || !windowFocused || showCall) return;
     if (markedOpenRef.current === selectedChannelId && unreadHere === 0) return;
     const wait = Math.max(300, lastMarkAtRef.current + MARK_READ_MIN_INTERVAL_MS - Date.now());
     const t = window.setTimeout(() => {
@@ -500,7 +514,7 @@ const ChatArea: React.FC<ChatAreaSlots> = ({
       void markRead(selectedChannelId);
     }, wait);
     return () => window.clearTimeout(t);
-  }, [selectedChannelId, loading, lastReadReady, atBottom, windowFocused, unreadHere, markRead]);
+  }, [selectedChannelId, loading, lastReadReady, atBottom, windowFocused, showCall, unreadHere, markRead]);
 
   // ── Replies & threads
   const handleReply = useCallback((m: LocalMessage) => {
@@ -534,24 +548,8 @@ const ChatArea: React.FC<ChatAreaSlots> = ({
     return sendMessage(content, { replyTo: opts.replyTo, canMentionEveryone, attachments: opts.attachments });
   }, [sendMessage, canMentionEveryone]);
 
-  const voiceChannel = activeVoiceChannelId ? channels.find(c => c.id === activeVoiceChannelId) : null;
-
-  const handleLeaveVoice = async () => {
-    if (user) await leaveVoiceChannel(user.id);
-    setActiveVoiceChannel(null);
-  };
-
-  if (voiceChannel && selectedChannelId === activeVoiceChannelId) {
-    const displayName = user?.username ?? 'User';
-    return (
-      <JitsiVoicePanel
-        channelId={voiceChannel.id}
-        channelName={voiceChannel.name}
-        username={displayName}
-        onLeave={handleLeaveVoice}
-      />
-    );
-  }
+  const handleLeaveVoice = () => { void voiceActions.leave(); };
+  const handleJoinVoice = () => { if (channel) void voiceActions.join(channel.id); };
 
   if (!selectedChannelId || !channel) {
     return (
@@ -570,10 +568,22 @@ const ChatArea: React.FC<ChatAreaSlots> = ({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 bg-background">
+    {inCall && (
+      <div className={showCall ? 'flex flex-1 min-h-0 min-w-0' : 'hidden'}>
+        <VoicePanel
+          channelId={channel.id}
+          channelName={channel.name}
+          username={user?.username ?? 'User'}
+          onLeave={handleLeaveVoice}
+          headerExtra={<VoiceViewToggle view="call" onChange={setCallView} unread={unreadHere > 0} />}
+        />
+      </div>
+    )}
+    {!showCall && (<>
     <div className="flex-1 flex flex-col bg-background min-w-0 min-h-0">
       {/* Channel header */}
       <header className="h-12 min-h-[48px] px-4 flex items-center gap-3 border-b border-border flex-shrink-0">
-        <Hash className="w-5 h-5 text-primary" aria-hidden="true" />
+        {isVoice ? <Volume2 className="w-5 h-5 text-primary" aria-hidden="true" /> : <Hash className="w-5 h-5 text-primary" aria-hidden="true" />}
         <h1 className="font-semibold text-foreground text-sm">{channel.name}</h1>
         {channel.topic && (
           <>
@@ -582,6 +592,7 @@ const ChatArea: React.FC<ChatAreaSlots> = ({
           </>
         )}
         <div className="ml-auto flex items-center gap-2">
+          {inCall && <VoiceViewToggle view="chat" onChange={setCallView} unread={unreadHere > 0} />}
           <div className="relative">
             <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             <input
@@ -629,8 +640,20 @@ const ChatArea: React.FC<ChatAreaSlots> = ({
         </div>
       </header>
 
+      {isVoice && (
+        <VoiceChannelBanner
+          count={voiceCounts[channel.id] ?? 0}
+          connectedHere={inCall}
+          canConnect={can(PERM.CONNECT)}
+          onJoin={handleJoinVoice}
+          onReturn={() => setCallView('call')}
+          onLeave={handleLeaveVoice}
+        />
+      )}
+
       <MessageList
         key={`list-${channel.id}`}
+        isVoice={isVoice}
         channelName={channel.name}
         channelTopic={channel.topic}
         messages={messages}
@@ -665,8 +688,8 @@ const ChatArea: React.FC<ChatAreaSlots> = ({
 
       <MessageComposer
         key={`input-${channel.id}`}
-        label={`Message #${channel.name}`}
-        placeholder={`Message #${channel.name}`}
+        label={isVoice ? `Message ${channel.name}` : `Message #${channel.name}`}
+        placeholder={isVoice ? `Message ${channel.name}` : `Message #${channel.name}`}
         disabled={!user}
         locked={!canSend}
         customEmojis={emojis}
@@ -739,6 +762,7 @@ const ChatArea: React.FC<ChatAreaSlots> = ({
         onReport={handleReport}
       />
     )}
+    </>)}
     </div>
   );
 };

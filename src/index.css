@@ -265,7 +265,9 @@
   .nexus-panel-enter {
     animation: nexus-panel-in 0.35s var(--nexus-ease) backwards;
   }
-  .nexus-hairline {
+  /* Only default to relative when the element has no explicit positioning utility,
+     otherwise this would override `fixed` on Radix dialogs and push them off-center. */
+  .nexus-hairline:not(.fixed):not(.absolute):not(.sticky) {
     position: relative;
   }
   .nexus-hairline::before {
